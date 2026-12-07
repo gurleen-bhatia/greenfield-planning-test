@@ -1,0 +1,9 @@
+api_version: platform/v1
+kind: project
+project: greenfield-planning-test
+owner:
+  team: gurleen
+lifecycle: greenfield
+source_of_truth:
+  jira:
+    project_key: SDLC
