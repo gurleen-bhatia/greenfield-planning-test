@@ -1,0 +1,94 @@
+import os
+import subprocess
+import sys
+from typing import Any
+
+import pytest
+from fastapi import FastAPI
+from sqlalchemy import Engine, func, select
+from sqlalchemy.orm import Session
+
+from app import cli
+from app.config import REQUIRED
+from app.models import Client, StaticCode
+from tests.helpers import ROOT
+
+
+@pytest.fixture
+def configured(environ: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    for name, value in environ.items():
+        monkeypatch.setenv(name, value)
+    return environ
+
+
+@pytest.fixture
+def served(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Records the calls that would start the web server."""
+    calls: list[dict[str, Any]] = []
+
+    def run(app: FastAPI, **options: Any) -> None:
+        calls.append({"app": app, **options})
+
+    monkeypatch.setattr(cli.uvicorn, "run", run)
+    return calls
+
+
+def test_the_default_command_serves_the_api(
+    configured: dict[str, str],
+    served: list[dict[str, Any]],
+) -> None:
+    assert cli.main([]) == 0
+
+    assert len(served) == 1
+    assert served[0]["port"] == 8000
+
+
+def test_check_config_does_not_serve(
+    configured: dict[str, str],
+    served: list[dict[str, Any]],
+) -> None:
+    assert cli.main(["check-config"]) == 0
+    assert served == []
+
+
+@pytest.mark.parametrize("name", REQUIRED)
+def test_a_missing_value_stops_the_start_and_is_logged(
+    configured: dict[str, str],
+    served: list[dict[str, Any]],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    name: str,
+) -> None:
+    monkeypatch.delenv(name)
+
+    assert cli.main([]) == 1
+
+    assert served == []
+    assert f"refusing to start: missing required configuration: {name}" in caplog.text
+
+
+def test_the_real_start_command_refuses_and_names_the_missing_value() -> None:
+    environment = {key: value for key, value in os.environ.items() if key not in REQUIRED}
+
+    result = subprocess.run(
+        [sys.executable, "-m", "app"],
+        cwd=ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert all(name in result.stderr for name in REQUIRED)
+    assert "Traceback" not in result.stderr
+
+
+def test_the_seed_command_saves_the_seed_data(configured: dict[str, str], engine: Engine) -> None:
+    assert cli.main(["seed"]) == 0
+    assert cli.main(["seed"]) == 0
+
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(Client)) == 1
+        assert session.scalar(select(func.count()).select_from(StaticCode)) == 101

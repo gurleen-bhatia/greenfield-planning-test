@@ -1,0 +1,102 @@
+type,code,label
+address_type,HOME,Home
+address_type,DOCTOR,Doctor
+address_type,IME,IME
+address_type,WORK,Work
+address_type,PHYSICAL_THERAPY,Physical Therapy
+address_type,MRI,MRI
+authorization_type,TRANSPORTATION,Transportation
+authorization_type,INTERPRETATION,Interpretation
+authorization_type,TELECONFERENCE,Teleconference
+authorization_type,WRITTEN_TRANSLATION,Written Translation
+authorization_type,VIRTUAL_TRANSLATION,Virtual Translation
+authorization_type,TRAVEL_FLIGHT,Travel Flight
+authorization_type,TRAVEL_HOTEL,Travel Hotel
+cancellation_reason,CANCELLED_BY_CLIENT,Cancelled By Client
+cancellation_reason,CANCELLED_BY_PATIENT,Cancelled By Patient
+cancellation_reason,CANCELLED_BY_OTHER,Cancelled By Other
+cancellation_reason,NO_PROVIDER_FOUND,No Provider Found
+cancellation_reason,DUPLICATE_APPOINTMENT,Duplicate Appointment
+cancellation_reason,QUOTE_DENIED,Quote Denied
+category_high_priority,IME,IME
+category_high_priority,AME,AME
+category_high_priority,FCE,FCE
+category_high_priority,QME,QME
+category_high_priority,SURGERY,Surgery
+category_high_priority,PRE_OP,Pre-Op
+category_high_priority,POST_OP,Post-Op
+category_high_priority,LEGAL,Legal
+category_high_priority,DEPOSITION,Deposition
+category_high_priority,OTHER,Other
+category_normal_priority,DOCTOR,Doctor
+category_normal_priority,ORTHOPEDIC,Orthopedic
+category_normal_priority,X_RAY,X-Ray
+category_normal_priority,MRI,MRI
+category_normal_priority,CT_SCAN,CT Scan
+category_normal_priority,TESTING,Testing
+category_normal_priority,PRESCRIPTION,Prescription
+category_normal_priority,HOME_VISIT,Home Visit
+category_normal_priority,PHYSICAL_THERAPY,Physical Therapy
+category_normal_priority,WORK,Work
+category_normal_priority,HOME,Home
+category_normal_priority,PSYCHOLOGIST,Psychologist
+category_normal_priority,PSYCHIATRIST,Psychiatrist
+category_normal_priority,AIRPORT,Airport
+category_normal_priority,OCCUPATIONAL_THERAPY,Occupational Therapy
+category_normal_priority,PAIN_MANAGEMENT,Pain Management
+category_normal_priority,LAB,Lab
+category_normal_priority,PHARMACY,Pharmacy
+category_normal_priority,DX,DX
+category_normal_priority,PT,PT
+category_normal_priority,DO_NOT_KNOW,Do Not Know
+category_normal_priority,OTHER,Other
+certification_type,COURT,Court
+certification_type,MEDICAL,Medical
+certification_type,ADMINISTRATIVE_CERTIFIED,Administrative Certified
+certification_type,QUALIFIED_NON_CERTIFIED,Qualified Non-Certified
+interpreter_type,ON_SITE,On-Site
+interpreter_type,TELEPHONIC,Telephonic
+interpreter_type,WRITTEN_TRANSLATION,Written Translation
+interpreter_type,TRANSLATION_TRAVEL,Translation Travel
+interpreter_type,VIRTUAL_TRANSLATION,Virtual Translation
+sent_by,NURSE_CASE_MANAGER,Nurse Case Manager
+sent_by,ADJUSTER,Adjuster
+sent_by,PATIENT,Patient
+sent_by,APPOINTMENT_FACILITY,Appointment Facility
+sent_by,ASSISTING_COVERING_ADJUSTER,Assisting/Covering Adjuster
+sent_by,FIELD_CASE_MANAGER,Field Case Manager
+sent_by,ATTORNEY_FOR_PATIENT,Attorney for Patient
+sent_by,ATTORNEY_FOR_CLIENT,Attorney for Client
+sent_by,OTHER,Other
+sent_via,CALL,Call
+sent_via,EMAIL,Email
+sent_via,FAX,Fax
+sent_via,PORTAL,Portal
+sent_via,JARVIS,Jarvis
+sent_via,HES,HES
+sent_via,CAREIQ,CareIQ
+service_status,UNASSIGNED,Unassigned
+service_status,ASSIGNED,Assigned
+service_status,PO_CREATED,PO Created
+service_status,PO_SENT,PO Sent
+service_status,ACCEPTED,Accepted
+service_status,SCHEDULED,Scheduled
+service_status,STARTED,Started
+service_status,COMPLETED,Completed
+service_status,INVOICED,Invoiced
+service_status,FINALIZED,Finalized
+service_status,CANCELLED,Cancelled
+service_status,REJECTED,Rejected
+service_status,UNSUCCESSFUL,Unsuccessful
+vehicle_type,SUV,SUV
+vehicle_type,MUV,MUV
+vehicle_type,SEDAN,Sedan
+vehicle_type,WHEEL_CHAIR,Wheel Chair
+vehicle_type,STRETCHER,Stretcher
+vehicle_type,ALS,ALS
+vehicle_type,BLS,BLS
+vehicle_type,TRAVEL_FLIGHT,Travel Flight
+vehicle_type,BUS,Bus
+vehicle_type,BOAT,Boat
+vehicle_type,AIR_AMBULANCE,Air Ambulance
+vehicle_type,TRAVEL_HOTEL,Travel Hotel
