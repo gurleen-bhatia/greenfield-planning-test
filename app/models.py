@@ -4,6 +4,7 @@ Columns that hold a dropdown value store the code of a tbl_static_code row. The 
 shape of these tables are in docs/adr/0002-data-model-and-encryption.md.
 """
 
+import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from zoneinfo import ZoneInfo
@@ -24,6 +25,8 @@ from sqlalchemy.orm import Mapped, mapped_column, validates
 
 from app.database import Base, UtcDateTime
 from app.encryption import EncryptedDate, EncryptedString, active_cipher
+
+NO_CHOICE = "NO_CHOICE"
 
 
 def _now() -> datetime:
@@ -119,13 +122,27 @@ class Patient(Timestamps, Base):
     first_name: Mapped[str] = mapped_column(EncryptedString)
     middle_initial: Mapped[str | None] = mapped_column(EncryptedString)
     last_name: Mapped[str] = mapped_column(EncryptedString)
-    email: Mapped[str | None] = mapped_column(EncryptedString)
     cell_phone: Mapped[str | None] = mapped_column(EncryptedString)
     cell_phone_lookup: Mapped[str | None] = mapped_column(String(64))
+    is_cell_preferred_contact: Mapped[bool] = mapped_column(default=False)
+    email: Mapped[str | None] = mapped_column(EncryptedString)
+    is_email_preferred_contact: Mapped[bool] = mapped_column(default=False)
     landline: Mapped[str | None] = mapped_column(EncryptedString)
-    date_of_birth: Mapped[date | None] = mapped_column(EncryptedDate)
+    landline_extension: Mapped[str | None] = mapped_column(String(10))
     employer: Mapped[str | None] = mapped_column(EncryptedString)
-    notes: Mapped[str | None] = mapped_column(EncryptedString)
+    date_of_birth: Mapped[date | None] = mapped_column(EncryptedDate)
+    height: Mapped[str | None] = mapped_column(String(20))
+    weight: Mapped[str | None] = mapped_column(String(20))
+    gender: Mapped[str] = mapped_column(String(64), default=NO_CHOICE)
+    preferred_provider_gender: Mapped[str] = mapped_column(String(64), default=NO_CHOICE)
+    preferred_language: Mapped[str] = mapped_column(String(45))
+    is_non_english_driver_requested: Mapped[bool] = mapped_column(default=False)
+    important_information: Mapped[str | None] = mapped_column(EncryptedString)
+    special_instructions: Mapped[str | None] = mapped_column(EncryptedString)
+    send_text_messages: Mapped[bool] = mapped_column(default=True)
+    # One provider may both drive the patient and interpret.
+    is_same_provider_authorized: Mapped[bool] = mapped_column(default=False)
+    is_hotlisted: Mapped[bool] = mapped_column(default=False)
     qa_status: Mapped[str] = mapped_column(String(64), default="Not Done")
     is_active: Mapped[bool] = mapped_column(default=True)
 
@@ -154,8 +171,8 @@ class Claim(Timestamps, Base):
     other_manager_id: Mapped[int | None] = mapped_column(ForeignKey("tbl_contact.id"))
     injury_date: Mapped[date | None] = mapped_column(Date)
     injury_description: Mapped[str | None] = mapped_column(Text)
-    authorization_from: Mapped[date | None] = mapped_column(Date)
-    authorization_to: Mapped[date | None] = mapped_column(Date)
+    authorization_from: Mapped[date] = mapped_column(Date)
+    authorization_to: Mapped[date] = mapped_column(Date)
     # A list of codes. Assign a new list to change it: changes in place are not saved.
     authorization_types: Mapped[list[str]] = mapped_column(JSON, default=list)
     vehicle_type: Mapped[str | None] = mapped_column(String(64))
@@ -163,6 +180,7 @@ class Claim(Timestamps, Base):
     is_avo_next: Mapped[bool] = mapped_column(default=False)
     status: Mapped[str] = mapped_column(String(16), default="Open")
     notes: Mapped[str | None] = mapped_column(EncryptedString)
+    special_instructions: Mapped[str | None] = mapped_column(EncryptedString)
 
 
 class ClaimContactNotification(Base):
@@ -189,11 +207,24 @@ class Address(Base):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     address_type: Mapped[str] = mapped_column(String(64))
-    line_1: Mapped[str] = mapped_column(String(255))
-    line_2: Mapped[str | None] = mapped_column(String(255))
+    name: Mapped[str | None] = mapped_column(String(100))
+    phone: Mapped[str | None] = mapped_column(EncryptedString)
+    phone_extension: Mapped[str | None] = mapped_column(String(10))
+    street_address_1: Mapped[str] = mapped_column(String(60))
+    street_address_2: Mapped[str | None] = mapped_column(String(60))
     city: Mapped[str] = mapped_column(String(100))
     state: Mapped[str] = mapped_column(String(64))
-    postal_code: Mapped[str] = mapped_column(String(16))
+    zip_code: Mapped[str] = mapped_column(String(10))
+    number_of_stairs: Mapped[int | None]
+    is_ramp_required: Mapped[bool] = mapped_column(default=False)
+    is_wait_time_authorized: Mapped[bool] = mapped_column(default=False)
+    is_verified: Mapped[bool] = mapped_column(default=False)
+
+    @validates("zip_code")
+    def _zip_or_zip_plus_4(self, _key: str, value: str) -> str:
+        if not re.fullmatch(r"[0-9]{5}(-[0-9]{4})?", value):
+            raise ValueError("a zip code has 5 digits, or 5 digits, a hyphen and 4 digits")
+        return value
 
 
 class PatientAddress(Base):
@@ -212,13 +243,22 @@ class PatientLanguage(Base):
 
 
 class PatientPreferredVendor(Base):
-    """A vendor the patient prefers, for every trip or only for one route."""
+    """A vendor the patient prefers: for interpretation, or for one pickup and drop route."""
 
     __tablename__ = "tbl_patient_preferred_vendor"
+    __table_args__ = (
+        CheckConstraint(
+            "(kind = 'Interpretation' AND pickup_address_id IS NULL AND drop_address_id IS NULL)"
+            " OR (kind = 'Route' AND pickup_address_id IS NOT NULL"
+            " AND drop_address_id IS NOT NULL)",
+            name="ck_tbl_patient_preferred_vendor_kind",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     patient_id: Mapped[int] = mapped_column(ForeignKey("tbl_patient.id"), index=True)
     vendor_id: Mapped[int] = mapped_column(ForeignKey("tbl_vendor.id"))
+    kind: Mapped[str] = mapped_column(String(16))
     pickup_address_id: Mapped[int | None] = mapped_column(ForeignKey("tbl_address.id"))
     drop_address_id: Mapped[int | None] = mapped_column(ForeignKey("tbl_address.id"))
 

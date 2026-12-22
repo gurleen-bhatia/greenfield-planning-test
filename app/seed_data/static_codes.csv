@@ -54,6 +54,9 @@ certification_type,COURT,Court
 certification_type,MEDICAL,Medical
 certification_type,ADMINISTRATIVE_CERTIFIED,Administrative Certified
 certification_type,QUALIFIED_NON_CERTIFIED,Qualified Non-Certified
+gender,NO_CHOICE,No Choice
+gender,MALE,Male
+gender,FEMALE,Female
 interpreter_type,ON_SITE,On-Site
 interpreter_type,TELEPHONIC,Telephonic
 interpreter_type,WRITTEN_TRANSLATION,Written Translation

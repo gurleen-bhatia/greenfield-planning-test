@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Any
 
 import pytest
 from cryptography.fernet import Fernet, InvalidToken
@@ -6,70 +7,91 @@ from sqlalchemy import text
 from sqlalchemy.orm import Session
 
 from app import encryption
-from app.encryption import FieldCipher, active_cipher, normalise_phone
-from app.models import Claim, Client, Company, Patient
+from app.database import Base
+from app.encryption import (
+    EncryptedDate,
+    EncryptedString,
+    FieldCipher,
+    active_cipher,
+    normalise_phone,
+)
+from tests.helpers import add_address, add_claim, add_company, add_patient
 
-PATIENT = {
+PATIENT: dict[str, Any] = {
     "first_name": "Plaintext-first",
     "middle_initial": "Q",
     "last_name": "Plaintext-last",
-    "email": "plaintext@example.com",
     "cell_phone": "(555) 010-0001",
+    "email": "plaintext@example.com",
     "landline": "(555) 010-0002",
-    "date_of_birth": date(1980, 2, 29),
     "employer": "Plaintext-employer",
-    "notes": "Plaintext-notes",
+    "date_of_birth": date(1980, 2, 29),
+    "important_information": "Plaintext-information",
+    "special_instructions": "Plaintext-instructions",
 }
+CLAIM: dict[str, Any] = {
+    "notes": "Plaintext-notes",
+    "special_instructions": "Plaintext-instructions",
+}
+ADDRESS: dict[str, Any] = {"phone": "(555) 010-0003"}
 
 
-def test_patient_data_is_ciphertext_in_storage_and_readable_in_the_application(
-    session: Session,
-) -> None:
-    company = Company(name="Company")
-    session.add(company)
-    session.flush()
-    session.add(Patient(company_id=company.id, **PATIENT))
+def assert_encrypted(session: Session, record: Base, table: str, values: dict[str, Any]) -> None:
+    """The values are ciphertext in the table and readable on the record."""
     session.commit()
+    stored = session.execute(text(f"SELECT * FROM {table}")).mappings().one()
+    session.refresh(record)
 
-    stored = session.execute(text("SELECT * FROM tbl_patient")).mappings().one()
-    patient = session.query(Patient).one()
-
-    for field, value in PATIENT.items():
+    for field, value in values.items():
         assert stored[field] != str(value)
         assert active_cipher().decrypt(stored[field]) == str(value)
-        assert getattr(patient, field) == value
-    assert "5550100001" not in stored["cell_phone_lookup"]
+        assert getattr(record, field) == value
 
 
-def test_claim_notes_are_ciphertext_and_missing_values_stay_null(session: Session) -> None:
-    company = Company(name="Company")
-    session.add(company)
-    session.flush()
-    client = Client(company_id=company.id, name="Client")
-    patient = Patient(company_id=company.id, first_name="A", last_name="B")
-    session.add_all([client, patient])
-    session.flush()
-    session.add(
-        Claim(
-            company_id=company.id,
-            patient_id=patient.id,
-            client_id=client.id,
-            claim_number="C-1",
-            notes="Plaintext-notes",
-        ),
-    )
+def test_patient_data_is_encrypted_in_storage(session: Session) -> None:
+    patient = add_patient(session, add_company(session), **PATIENT)
+
+    assert_encrypted(session, patient, "tbl_patient", PATIENT)
+    assert "5550100001" not in (patient.cell_phone_lookup or "5550100001")
+
+
+def test_claim_notes_and_instructions_are_encrypted_in_storage(session: Session) -> None:
+    claim = add_claim(session, add_company(session), **CLAIM)
+
+    assert_encrypted(session, claim, "tbl_claim", CLAIM)
+
+
+def test_the_address_phone_is_encrypted_in_storage(session: Session) -> None:
+    address = add_address(session, **ADDRESS)
+
+    assert_encrypted(session, address, "tbl_address", ADDRESS)
+
+
+def test_these_tests_cover_every_encrypted_column() -> None:
+    encrypted = {
+        (table.name, column.name)
+        for table in Base.metadata.tables.values()
+        for column in table.columns
+        if isinstance(column.type, EncryptedString | EncryptedDate)
+    }
+
+    assert encrypted == {
+        *(("tbl_patient", field) for field in PATIENT),
+        *(("tbl_claim", field) for field in CLAIM),
+        *(("tbl_address", field) for field in ADDRESS),
+    }
+
+
+def test_missing_values_stay_null(session: Session) -> None:
+    patient = add_patient(session, add_company(session))
     session.commit()
 
-    claim_notes = session.execute(text("SELECT notes FROM tbl_claim")).scalar_one()
     stored = session.execute(text("SELECT * FROM tbl_patient")).mappings().one()
     session.refresh(patient)
 
-    assert "Plaintext" not in claim_notes
-    assert stored["notes"] is None
-    assert stored["date_of_birth"] is None
-    assert stored["cell_phone_lookup"] is None
-    assert patient.notes is None
-    assert patient.date_of_birth is None
+    for field in ("important_information", "date_of_birth", "cell_phone", "cell_phone_lookup"):
+        assert stored[field] is None
+        assert getattr(patient, field) is None
 
 
 def test_equal_values_have_different_ciphertext() -> None:

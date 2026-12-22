@@ -4,7 +4,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
-from app.models import Client, Company, Contact, RateSheet, StaticCode
+from app.models import NO_CHOICE, Client, Company, Contact, RateSheet, StaticCode
 from app.seed import read_static_codes, seed
 
 VALUES_PER_TYPE = {
@@ -14,6 +14,7 @@ VALUES_PER_TYPE = {
     "category_high_priority": 10,
     "category_normal_priority": 22,
     "certification_type": 4,
+    "gender": 3,
     "interpreter_type": 5,
     "sent_by": 9,
     "sent_via": 7,
@@ -37,6 +38,12 @@ def test_the_seed_file_repeats_no_code_or_label_within_a_type() -> None:
 
     assert len({(value.type, value.code) for value in values}) == len(values)
     assert len({(value.type, value.label) for value in values}) == len(values)
+
+
+def test_the_default_gender_of_a_patient_is_a_dropdown_value() -> None:
+    genders = [(value.code, value.label) for value in read_static_codes() if value.type == "gender"]
+
+    assert genders == [(NO_CHOICE, "No Choice"), ("MALE", "Male"), ("FEMALE", "Female")]
 
 
 def test_the_first_run_adds_the_dropdown_values_and_the_test_client(session: Session) -> None:

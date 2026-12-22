@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 from app import cli
 from app.config import REQUIRED
 from app.models import Client, StaticCode
+from app.seed import read_static_codes
 from tests.helpers import ROOT
 
 
@@ -91,5 +92,6 @@ def test_the_seed_command_saves_the_seed_data(configured: dict[str, str], engine
     assert cli.main(["seed"]) == 0
 
     with Session(engine) as session:
+        codes = session.scalar(select(func.count()).select_from(StaticCode))
+        assert codes == len(read_static_codes())
         assert session.scalar(select(func.count()).select_from(Client)) == 1
-        assert session.scalar(select(func.count()).select_from(StaticCode)) == 101
