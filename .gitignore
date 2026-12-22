@@ -1,0 +1,25 @@
+# Configuration and keys
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+coverage.xml
+reports/
+
+# Web client
+node_modules/
+dist/
+frontend/coverage/
+
+# Local databases
+*.db
