@@ -225,7 +225,9 @@ class PatientPreferredVendor(Base):
 
 class PatientRestrictedVendor(Base):
     __tablename__ = "tbl_patient_restrict_vendor"
-    __table_args__ = (CheckConstraint("reason <> ''", name="ck_tbl_patient_restrict_vendor_reason"),)
+    __table_args__ = (
+        CheckConstraint("reason <> ''", name="ck_tbl_patient_restrict_vendor_reason"),
+    )
 
     patient_id: Mapped[int] = mapped_column(ForeignKey("tbl_patient.id"), primary_key=True)
     vendor_id: Mapped[int] = mapped_column(ForeignKey("tbl_vendor.id"), primary_key=True)

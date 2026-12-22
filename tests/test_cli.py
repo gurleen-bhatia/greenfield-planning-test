@@ -4,6 +4,7 @@ import sys
 from typing import Any
 
 import pytest
+import uvicorn
 from fastapi import FastAPI
 from sqlalchemy import Engine, func, select
 from sqlalchemy.orm import Session
@@ -29,7 +30,7 @@ def served(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     def run(app: FastAPI, **options: Any) -> None:
         calls.append({"app": app, **options})
 
-    monkeypatch.setattr(cli.uvicorn, "run", run)
+    monkeypatch.setattr(uvicorn, "run", run)
     return calls
 
 
