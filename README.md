@@ -8,7 +8,7 @@ There are no patient, claim or appointment screens or APIs yet.
 | `app/` | The API, its data model and its seed data |
 | `migrations/` | Alembic migrations |
 | `tests/` | API tests |
-| `frontend/` | The web client |
+| `frontend/` | The web client: one page that shows whether the system is up |
 | `docs/adr/` | Decisions: [technology stack](docs/adr/0001-technology-stack.md), [data model and encryption](docs/adr/0002-data-model-and-encryption.md) |
 
 ## Run it
@@ -45,6 +45,16 @@ whose name ends in `_test`. **Its data is deleted.**
 After changing `app/models.py`, add a migration with `alembic revision --autogenerate -m "..."`. A test
 fails when the migrations and the models differ.
 
+The web client needs Node.js 22.12 or later:
+
+```sh
+cd frontend
+npm install
+npm run lint && npm run typecheck && npm run coverage && npm run build
+```
+
+`npm run dev` serves it with live reload and passes `/api` on to the API on port 8000.
+
 ## Pipeline
 
 `ci.yml` runs on every pull request and on `main`: build, lint, types, tests with at least 80 percent
@@ -71,6 +81,6 @@ data cannot be read without it. The test environment serves plain HTTP, so use n
   address types named in the BRD are seeded.
 - The no-charge and rush variants of the cancellation reasons are not seeded, because the BRD does not
   name them.
-- `frontend/` has no `package-lock.json` yet, so CI runs `npm install`. Commit one and change CI to
-  `npm ci`.
+- `frontend/` has no `package-lock.json` yet, so CI and the image build run `npm install`. Commit one and
+  change both to `npm ci`.
 - Actions and images are pinned to version tags, not to digests.
