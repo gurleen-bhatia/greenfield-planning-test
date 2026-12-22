@@ -50,14 +50,12 @@ def seed(session: Session, *, include_test_data: bool) -> int:
 
 
 def _seed_static_codes(session: Session) -> int:
-    existing = {(row.type, row.code) for row in session.execute(_EXISTING_CODES)}
+    rows = session.execute(select(StaticCode.type, StaticCode.code))
+    existing = {(row.type, row.code) for row in rows}
     missing = [value for value in read_static_codes() if (value.type, value.code) not in existing]
     session.add_all(StaticCode(**value._asdict()) for value in missing)
     session.flush()
     return len(missing)
-
-
-_EXISTING_CODES = select(StaticCode.type, StaticCode.code)
 
 
 def _seed_test_client(session: Session) -> int:
@@ -79,7 +77,8 @@ def _seed_test_client(session: Session) -> int:
         session.flush()
         added += 1
 
-    if session.scalar(select(Contact.id).where(Contact.client_id == client.id).limit(1)) is None:
+    contacts = select(Contact.id).where(Contact.client_id == client.id).limit(1)
+    if session.scalar(contacts) is None:
         session.add(
             Contact(
                 client_id=client.id,
@@ -90,7 +89,8 @@ def _seed_test_client(session: Session) -> int:
         )
         added += 1
 
-    if session.scalar(select(RateSheet.id).where(RateSheet.client_id == client.id).limit(1)) is None:
+    rate_sheets = select(RateSheet.id).where(RateSheet.client_id == client.id).limit(1)
+    if session.scalar(rate_sheets) is None:
         session.add(RateSheet(client_id=client.id, name=TEST_RATE_SHEET, is_active=True))
         added += 1
 

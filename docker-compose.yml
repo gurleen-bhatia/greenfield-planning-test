@@ -1,0 +1,60 @@
+# Used on a developer's machine, where the images are built, and on the test host, where
+# deploy-test.yml sets API_IMAGE and WEB_IMAGE to the images of one commit.
+name: avo
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: avo
+      POSTGRES_USER: avo
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready --username avo --dbname avo"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    restart: unless-stopped
+
+  api:
+    image: ${API_IMAGE:-avo-api:local}
+    build:
+      context: .
+    # An empty value reaches the API, which refuses to start and logs the name of the variable.
+    environment:
+      APP_ENV: ${APP_ENV:-local}
+      DATABASE_URL: ${DATABASE_URL:-}
+      FIELD_ENCRYPTION_KEY: ${FIELD_ENCRYPTION_KEY:-}
+      FIELD_LOOKUP_KEY: ${FIELD_LOOKUP_KEY:-}
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4)
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
+    restart: on-failure:3
+
+  # Serves the web client on port 8080 and proxies /api to http://api:8000.
+  web:
+    image: ${WEB_IMAGE:-avo-web:local}
+    build:
+      context: ./frontend
+    depends_on:
+      - api
+    ports:
+      - "${WEB_PORT:-8080}:8080"
+    restart: unless-stopped
+
+volumes:
+  db-data:

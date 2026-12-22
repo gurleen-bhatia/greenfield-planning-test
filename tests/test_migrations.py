@@ -2,7 +2,7 @@ from alembic.autogenerate import compare_metadata
 from alembic.migration import MigrationContext
 from sqlalchemy import Engine, inspect
 
-from app.models import Base
+from app.database import Base
 from tests.helpers import downgrade, migrate
 
 BRD_TABLES = {

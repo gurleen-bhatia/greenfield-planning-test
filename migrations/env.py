@@ -3,13 +3,13 @@
 from alembic import context
 from sqlalchemy import Connection
 
-from app import models
+from app import models  # noqa: F401 - registers the tables on Base
 from app.config import load_settings
-from app.database import build_engine
+from app.database import Base, build_engine
 
 
 def run_migrations(connection: Connection) -> None:
-    context.configure(connection=connection, target_metadata=models.Base.metadata)
+    context.configure(connection=connection, target_metadata=Base.metadata)
     with context.begin_transaction():
         context.run_migrations()
 
