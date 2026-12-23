@@ -45,7 +45,7 @@ whose name ends in `_test`. **Its data is deleted.**
 After changing `app/models.py`, add a migration with `alembic revision --autogenerate -m "..."`. A test
 fails when the migrations and the models differ.
 
-The web client needs Node.js 22.12 or later:
+The web client needs Node.js 22 (22.22.2 or later), 24 (24.15.0 or later), or 26 and later:
 
 ```sh
 cd frontend
