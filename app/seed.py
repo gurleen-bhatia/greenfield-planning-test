@@ -1,6 +1,7 @@
 """Seed data: the BRD dropdown values and, outside production, one test client.
 
-Every function adds only what is missing, so running the seeds again adds nothing.
+Every function writes only what is missing or, for a dropdown value, differs from the seed file. So
+running the seeds again changes nothing.
 """
 
 import csv
@@ -42,20 +43,27 @@ def read_static_codes(path: Path = STATIC_CODES_FILE) -> list[DropdownValue]:
 
 
 def seed(session: Session, *, include_test_data: bool) -> int:
-    """Add the missing seed records and return how many were added. The caller commits."""
-    added = _seed_static_codes(session)
+    """Write the seed records and return how many were added or updated. The caller commits."""
+    written = _seed_static_codes(session)
     if include_test_data:
-        added += _seed_test_client(session)
-    return added
+        written += _seed_test_client(session)
+    return written
 
 
 def _seed_static_codes(session: Session) -> int:
-    rows = session.execute(select(StaticCode.type, StaticCode.code))
-    existing = {(row.type, row.code) for row in rows}
-    missing = [value for value in read_static_codes() if (value.type, value.code) not in existing]
-    session.add_all(StaticCode(**value._asdict()) for value in missing)
+    stored = {(row.type, row.code): row for row in session.scalars(select(StaticCode))}
+    written = 0
+    for value in read_static_codes():
+        existing = stored.get((value.type, value.code))
+        if existing is None:
+            session.add(StaticCode(**value._asdict()))
+            written += 1
+        elif (existing.label, existing.sort_order) != (value.label, value.sort_order):
+            existing.label = value.label
+            existing.sort_order = value.sort_order
+            written += 1
     session.flush()
-    return len(missing)
+    return written
 
 
 def _seed_test_client(session: Session) -> int:

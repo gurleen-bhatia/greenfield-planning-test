@@ -35,14 +35,16 @@ enforce them: **the API stories that write these columns must.** Limits of other
 | `tbl_patient` | `first_name`, `last_name` | 20 |
 | `tbl_patient` | `middle_initial` | 5 |
 | `tbl_patient` | `email`, `employer` | 45 |
+| `tbl_patient` | `landline_extension` | 10 |
 | `tbl_patient` | `important_information` | 500 |
 | `tbl_patient` | `special_instructions`, `cell_phone`, `landline`, `date_of_birth` | none given |
 | `tbl_claim` | `notes` | 500 |
 | `tbl_claim` | `special_instructions` | none given |
 | `tbl_address` | `phone` | none given |
+| `tbl_address` | `phone_extension` | 10 |
 
 The BRD has no patient field called notes: `important_information` and `special_instructions` are the notes
-that SDLC-146 asks to encrypt.
+that SDLC-146 asks to encrypt. An extension is part of a phone number, so it is encrypted too.
 
 Equal values have different ciphertext, so SQL cannot search, sort or compare these columns. To enforce
 rule P2, `cell_phone_lookup` holds an HMAC-SHA256 of the digits, made with a second key,
@@ -56,8 +58,9 @@ are the same number. A bulk SQL update of `cell_phone` does not update the looku
 
 ## Open points for the product owner
 
-- Apart from the address phone, addresses are **not encrypted**. Neither are the injury date and the injury
-  description. SDLC-146 does not list them. Confirm this before real patient data is stored. The same goes
-  for the other patient columns outside the table above, such as height, weight and gender.
+- Apart from the address phone and its extension, addresses are **not encrypted**. Neither are the injury
+  date and the injury description. SDLC-146 does not list them. Confirm this before real patient data is
+  stored. The same goes for the other patient columns outside the table above, such as height, weight and
+  gender.
 - The BRD does not state the unit of distance. The column is `distance_miles`, which is an assumption.
 - The BRD gives no length for a city or a state. The columns allow 100 and 64 characters.

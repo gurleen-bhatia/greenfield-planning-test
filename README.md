@@ -26,7 +26,8 @@ docker compose up --build
 ```
 
 The web client is on <http://localhost:8080> and the API on <http://localhost:8000/api/health>. The API
-container migrates and seeds the database each time it starts; doing so again adds nothing.
+container migrates and seeds the database each time it starts. Doing so again adds nothing, and updates
+only the dropdown values whose label or place in `app/seed_data/static_codes.csv` has changed.
 
 The API refuses to start when `DATABASE_URL`, `FIELD_ENCRYPTION_KEY` or `FIELD_LOOKUP_KEY` is missing,
 and logs the name of each missing value.

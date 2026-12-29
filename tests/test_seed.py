@@ -1,11 +1,13 @@
 from collections import Counter
+from pathlib import Path
 
+import pytest
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.database import Base
 from app.models import NO_CHOICE, Client, Company, Contact, RateSheet, StaticCode
-from app.seed import read_static_codes, seed
+from app.seed import STATIC_CODES_FILE, read_static_codes, seed
 
 VALUES_PER_TYPE = {
     "address_type": 6,
@@ -31,6 +33,29 @@ def stored_test_data(session: Session) -> list[int | None]:
 
 def stored_values_per_type(session: Session) -> dict[str, int]:
     return dict(Counter(session.scalars(select(StaticCode.type))))
+
+
+def stored_values(session: Session) -> dict[tuple[str, str], tuple[int, str, int]]:
+    """The id, label and sort order of each dropdown value, by its type and code."""
+    rows = session.execute(
+        select(
+            StaticCode.type,
+            StaticCode.code,
+            StaticCode.id,
+            StaticCode.label,
+            StaticCode.sort_order,
+        ),
+    )
+    return {(row.type, row.code): (row.id, row.label, row.sort_order) for row in rows}
+
+
+def change_seed_file(monkeypatch: pytest.MonkeyPatch, folder: Path, old: str, new: str) -> None:
+    """Seed from a copy of the seed file in which the line `old` is replaced."""
+    content = STATIC_CODES_FILE.read_text(encoding="utf-8")
+    assert content.count(old) == 1
+    changed = folder / "static_codes.csv"
+    changed.write_text(content.replace(old, new), encoding="utf-8")
+    monkeypatch.setattr("app.seed.read_static_codes", lambda: read_static_codes(changed))
 
 
 def test_the_seed_file_repeats_no_code_or_label_within_a_type() -> None:
@@ -70,6 +95,56 @@ def test_a_value_that_is_missing_is_added_back(session: Session) -> None:
     session.flush()
 
     assert seed(session, include_test_data=False) == 1
+
+
+def test_a_changed_label_updates_only_its_own_row(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    seed(session, include_test_data=False)
+    session.commit()
+    before = stored_values(session)
+    change_seed_file(monkeypatch, tmp_path, "vehicle_type,SUV,SUV\n", "vehicle_type,SUV,Large\n")
+
+    assert seed(session, include_test_data=False) == 1
+    session.commit()
+
+    row_id, _, sort_order = before["vehicle_type", "SUV"]
+    after = {**before, ("vehicle_type", "SUV"): (row_id, "Large", sort_order)}
+    assert stored_values(session) == after
+    assert seed(session, include_test_data=False) == 0
+
+
+def test_a_value_inserted_mid_list_moves_the_values_after_it(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    seed(session, include_test_data=False)
+    session.commit()
+    before = stored_values(session)
+    line = "certification_type,MEDICAL,Medical\n"
+    change_seed_file(monkeypatch, tmp_path, line, f"{line}certification_type,NEW,New\n")
+
+    # The new value, and the two after it.
+    assert seed(session, include_test_data=False) == 3
+    session.commit()
+
+    after = stored_values(session)
+    order = {code: row[2] for (kind, code), row in after.items() if kind == "certification_type"}
+    assert order == {
+        "COURT": 1,
+        "MEDICAL": 2,
+        "NEW": 3,
+        "ADMINISTRATIVE_CERTIFIED": 4,
+        "QUALIFIED_NON_CERTIFIED": 5,
+    }
+    # No row was replaced, and no other dropdown changed.
+    assert {key: after[key][:2] for key in before} == {key: before[key][:2] for key in before}
+    others = [key for key in before if key[0] != "certification_type"]
+    assert [after[key] for key in others] == [before[key] for key in others]
+    assert seed(session, include_test_data=False) == 0
 
 
 def test_production_gets_no_test_data(session: Session) -> None:

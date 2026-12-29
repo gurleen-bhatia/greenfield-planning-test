@@ -24,6 +24,7 @@ PATIENT: dict[str, Any] = {
     "cell_phone": "(555) 010-0001",
     "email": "plaintext@example.com",
     "landline": "(555) 010-0002",
+    "landline_extension": "1234",
     "employer": "Plaintext-employer",
     "date_of_birth": date(1980, 2, 29),
     "important_information": "Plaintext-information",
@@ -33,7 +34,7 @@ CLAIM: dict[str, Any] = {
     "notes": "Plaintext-notes",
     "special_instructions": "Plaintext-instructions",
 }
-ADDRESS: dict[str, Any] = {"phone": "(555) 010-0003"}
+ADDRESS: dict[str, Any] = {"phone": "(555) 010-0003", "phone_extension": "5678"}
 
 
 def assert_encrypted(session: Session, record: Base, table: str, values: dict[str, Any]) -> None:
@@ -61,7 +62,7 @@ def test_claim_notes_and_instructions_are_encrypted_in_storage(session: Session)
     assert_encrypted(session, claim, "tbl_claim", CLAIM)
 
 
-def test_the_address_phone_is_encrypted_in_storage(session: Session) -> None:
+def test_the_address_phone_and_extension_are_encrypted_in_storage(session: Session) -> None:
     address = add_address(session, **ADDRESS)
 
     assert_encrypted(session, address, "tbl_address", ADDRESS)

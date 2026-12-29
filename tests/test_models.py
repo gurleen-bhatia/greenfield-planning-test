@@ -63,16 +63,12 @@ def test_the_fields_the_brd_requires_cannot_be_null(
 @pytest.mark.parametrize(
     ("table", "limits"),
     [
-        (
-            "tbl_patient",
-            {"landline_extension": 10, "height": 20, "weight": 20, "preferred_language": 45},
-        ),
+        ("tbl_patient", {"height": 20, "weight": 20, "preferred_language": 45}),
         ("tbl_claim", {"claim_number": 30}),
         (
             "tbl_address",
             {
                 "name": 100,
-                "phone_extension": 10,
                 "street_address_1": 60,
                 "street_address_2": 60,
                 "zip_code": 10,

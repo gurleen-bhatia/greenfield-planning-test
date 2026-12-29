@@ -24,7 +24,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         nargs="?",
         choices=("serve", "check-config", "seed"),
         default="serve",
-        help="serve the API (the default), check the configuration, or add the seed data",
+        help="serve the API (the default), check the configuration, or write the seed data",
     )
     command = parser.parse_args(argv).command
     _configure_logging()
@@ -46,10 +46,10 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _seed(settings: Settings) -> None:
     engine = build_engine(settings)
     with Session(engine) as session:
-        added = seed(session, include_test_data=settings.seeds_test_data)
+        written = seed(session, include_test_data=settings.seeds_test_data)
         session.commit()
     engine.dispose()
-    logger.info("seeds: %d records added", added)
+    logger.info("seeds: %d records added or updated", written)
 
 
 def _configure_logging() -> None:

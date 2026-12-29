@@ -1,7 +1,9 @@
 """The records of the BRD data table, and the few records they refer to.
 
-Columns that hold a dropdown value store the code of a tbl_static_code row. The reasons for the
-shape of these tables are in docs/adr/0002-data-model-and-encryption.md.
+Columns that hold a dropdown value store the code of a tbl_static_code row. A column that holds a
+fixed status text is not a dropdown and has no such row: Patient.qa_status, which starts as
+"Not Done", and Claim.status, which is "Open" or "Close". The reasons for the shape of these tables
+are in docs/adr/0002-data-model-and-encryption.md.
 """
 
 import re
@@ -128,7 +130,7 @@ class Patient(Timestamps, Base):
     email: Mapped[str | None] = mapped_column(EncryptedString)
     is_email_preferred_contact: Mapped[bool] = mapped_column(default=False)
     landline: Mapped[str | None] = mapped_column(EncryptedString)
-    landline_extension: Mapped[str | None] = mapped_column(String(10))
+    landline_extension: Mapped[str | None] = mapped_column(EncryptedString)
     employer: Mapped[str | None] = mapped_column(EncryptedString)
     date_of_birth: Mapped[date | None] = mapped_column(EncryptedDate)
     height: Mapped[str | None] = mapped_column(String(20))
@@ -143,6 +145,7 @@ class Patient(Timestamps, Base):
     # One provider may both drive the patient and interpret.
     is_same_provider_authorized: Mapped[bool] = mapped_column(default=False)
     is_hotlisted: Mapped[bool] = mapped_column(default=False)
+    # A status text, not the code of a dropdown value.
     qa_status: Mapped[str] = mapped_column(String(64), default="Not Done")
     is_active: Mapped[bool] = mapped_column(default=True)
 
@@ -209,7 +212,7 @@ class Address(Base):
     address_type: Mapped[str] = mapped_column(String(64))
     name: Mapped[str | None] = mapped_column(String(100))
     phone: Mapped[str | None] = mapped_column(EncryptedString)
-    phone_extension: Mapped[str | None] = mapped_column(String(10))
+    phone_extension: Mapped[str | None] = mapped_column(EncryptedString)
     street_address_1: Mapped[str] = mapped_column(String(60))
     street_address_2: Mapped[str | None] = mapped_column(String(60))
     city: Mapped[str] = mapped_column(String(100))

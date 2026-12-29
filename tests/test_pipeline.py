@@ -152,6 +152,13 @@ def test_the_deployment_takes_every_secret_from_the_secret_store() -> None:
         assert deploy["env"][name] == f"${{{{ secrets.{name} }}}}"
 
 
+def test_every_service_starts_again_after_the_host_restarts() -> None:
+    compose = yaml.safe_load((ROOT / "docker-compose.yml").read_text(encoding="utf-8"))
+    policies = {name: service.get("restart") for name, service in compose["services"].items()}
+
+    assert policies == dict.fromkeys(("db", "api", "web"), "unless-stopped")
+
+
 @pytest.mark.skipif(
     os.name != "posix" or shutil.which("bash") is None,
     reason="needs bash on a POSIX system",
