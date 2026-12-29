@@ -7,6 +7,7 @@ import pytest
 import uvicorn
 from fastapi import FastAPI
 from sqlalchemy import Engine, func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import cli
@@ -95,3 +96,18 @@ def test_the_seed_command_saves_the_seed_data(configured: dict[str, str], engine
         codes = session.scalar(select(func.count()).select_from(StaticCode))
         assert codes == len(read_static_codes())
         assert session.scalar(select(func.count()).select_from(Client)) == 1
+
+
+def test_a_seed_command_that_fails_part_way_saves_nothing(
+    configured: dict[str, str],
+    engine: Engine,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # The database refuses a company without a name, after the dropdown values are written.
+    monkeypatch.setattr("app.seed.TEST_COMPANY", None)
+
+    with pytest.raises(IntegrityError):
+        cli.main(["seed"])
+
+    with Session(engine) as session:
+        assert session.scalar(select(func.count()).select_from(StaticCode)) == 0

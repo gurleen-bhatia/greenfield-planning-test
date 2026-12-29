@@ -147,6 +147,23 @@ def test_a_value_inserted_mid_list_moves_the_values_after_it(
     assert seed(session, include_test_data=False) == 0
 
 
+def test_a_value_removed_from_the_file_is_kept(
+    session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    """Patients, claims and appointments may still hold its code."""
+    seed(session, include_test_data=False)
+    session.commit()
+    before = stored_values(session)
+    change_seed_file(monkeypatch, tmp_path, "vehicle_type,TRAVEL_HOTEL,Travel Hotel\n", "")
+
+    assert seed(session, include_test_data=False) == 0
+    session.commit()
+
+    assert stored_values(session) == before
+
+
 def test_production_gets_no_test_data(session: Session) -> None:
     seed(session, include_test_data=False)
 
