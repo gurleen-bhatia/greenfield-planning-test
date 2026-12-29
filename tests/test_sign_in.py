@@ -2,7 +2,9 @@
 
 import secrets
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime, timedelta
+from threading import Barrier
 
 import pytest
 from fastapi import FastAPI
@@ -11,6 +13,7 @@ from httpx import Response
 from sqlalchemy import Engine, select, update
 from sqlalchemy.orm import Session
 
+from app import identity
 from app.access import SESSION_COOKIE
 from app.config import load_settings
 from app.identity import hash_token
@@ -42,7 +45,8 @@ def user_id(session: Session, password: str) -> int:
 
 
 def sign_in(client: TestClient, password: str, email: str = EMAIL) -> Response:
-    return client.post(SIGN_IN, json={"email": email, "password": password})
+    response: Response = client.post(SIGN_IN, json={"email": email, "password": password})
+    return response
 
 
 def change_user(session: Session, user_id: int, **values: object) -> None:
@@ -214,6 +218,38 @@ def test_five_wrong_passwords_lock_the_user_for_15_minutes(
     assert read_user(session, user_id).locked_until == locked_until
 
 
+@pytest.mark.parametrize(("attempts", "failures", "locks"), [(4, 4, False), (8, 0, True)])
+def test_wrong_passwords_at_the_same_moment_all_count(
+    engine: Engine,
+    session: Session,
+    user_id: int,
+    monkeypatch: pytest.MonkeyPatch,
+    attempts: int,
+    failures: int,
+    locks: bool,
+) -> None:
+    # Every attempt has read the user before any of them counts its failure.
+    all_have_read = Barrier(attempts, timeout=10)
+
+    def refuse_together(_password: str, _stored: str) -> bool:
+        all_have_read.wait()
+        return False
+
+    monkeypatch.setattr("app.identity.verify_password", refuse_together)
+
+    def attempt(_number: int) -> str | None:
+        with Session(engine) as own_session:
+            return identity.sign_in(own_session, EMAIL, "wrong")
+
+    with ThreadPoolExecutor(attempts) as threads:
+        tokens = list(threads.map(attempt, range(attempts)))
+
+    assert tokens == [None] * attempts
+    user = read_user(session, user_id)
+    assert user.failed_sign_ins == failures
+    assert (user.locked_until is not None) is locks
+
+
 def test_a_user_can_sign_in_after_the_lock_has_ended(
     api: FastAPI,
     session: Session,
@@ -257,6 +293,29 @@ def test_a_password_changed_during_the_check_is_refused(
         return verify_password(submitted, stored)
 
     monkeypatch.setattr("app.identity.verify_password", change_then_verify)
+
+    assert sign_in(TestClient(api), password).status_code == 401
+    assert session.scalars(select(UserSession)).all() == []
+
+
+@pytest.mark.parametrize(
+    "change",
+    [{"locked_until": datetime(2999, 1, 1, tzinfo=UTC)}, {"is_active": False}],
+    ids=["locked", "disabled"],
+)
+def test_a_user_locked_or_disabled_during_the_check_is_refused(
+    api: FastAPI,
+    session: Session,
+    user_id: int,
+    password: str,
+    monkeypatch: pytest.MonkeyPatch,
+    change: dict[str, object],
+) -> None:
+    def change_then_accept(_submitted: str, _stored: str) -> bool:
+        change_user(session, user_id, **change)
+        return True
+
+    monkeypatch.setattr("app.identity.verify_password", change_then_accept)
 
     assert sign_in(TestClient(api), password).status_code == 401
     assert session.scalars(select(UserSession)).all() == []
@@ -327,6 +386,18 @@ def test_an_invalid_sign_in_never_repeats_the_password(
     assert response.status_code == 422
     assert response.json()["code"] == "invalid_request"
     assert "submitted" not in response.text
+
+
+def test_an_email_with_half_a_character_is_refused(api: FastAPI) -> None:
+    """JSON can hold one half of a surrogate pair, which cannot be sent to a database."""
+    response = TestClient(api).post(
+        SIGN_IN,
+        content=r'{"email": "\ud800", "password": "submitted"}',
+        headers={"content-type": "application/json"},
+    )
+
+    assert response.status_code == 422
+    assert response.json()["code"] == "invalid_request"
 
 
 def test_a_sign_in_must_be_sent_as_json(api: FastAPI, password: str) -> None:

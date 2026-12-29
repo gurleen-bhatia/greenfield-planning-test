@@ -1,5 +1,6 @@
 """Who reaches which route and record: the acceptance criteria of SDLC-150."""
 
+import json
 from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -14,7 +15,14 @@ from starlette.routing import Route
 
 from app.access import PUBLIC_PATHS, SESSION_COOKIE
 from app.audit import record_audit
-from app.models import AuditEntry, Claim, PatientRestrictedVendor, User, UserSession
+from app.models import (
+    Appointment,
+    AuditEntry,
+    Claim,
+    PatientRestrictedVendor,
+    User,
+    UserSession,
+)
 from tests.world import World, open_session
 
 ClientOf = Callable[[int], TestClient]
@@ -32,11 +40,13 @@ INVALID = {
 
 
 def get_patient(client: TestClient, patient_id: int) -> Response:
-    return client.get(PATIENT, params={"patientId": patient_id})
+    response: Response = client.get(PATIENT, params={"patientId": patient_id})
+    return response
 
 
 def get_appointment(client: TestClient, appointment_id: int) -> Response:
-    return client.get(APPOINTMENT, params={"appointmentId": appointment_id})
+    response: Response = client.get(APPOINTMENT, params={"appointmentId": appointment_id})
+    return response
 
 
 def restrict(client: TestClient, world: World, **changes: Any) -> Response:
@@ -45,7 +55,8 @@ def restrict(client: TestClient, world: World, **changes: Any) -> Response:
         "vendorId": world.vendor_id,
         "reason": "Was late twice",
     }
-    return client.post(RESTRICT, json={**body, **changes})
+    response: Response = client.post(RESTRICT, json={**body, **changes})
+    return response
 
 
 def routes_of(api: FastAPI) -> list[tuple[str, str]]:
@@ -264,6 +275,51 @@ def test_a_client_user_sees_only_their_claims_of_a_shared_patient(
     assert claims_seen_by(world.csr_id) == [world.own.claim_id, world.other_client.claim_id]
 
 
+def test_a_shared_patient_does_not_open_the_appointments_of_the_other_client(
+    client_of: ClientOf,
+    session: Session,
+    world: World,
+) -> None:
+    session.execute(
+        update(Claim)
+        .where(Claim.id == world.other_client.claim_id)
+        .values(patient_id=world.own.patient_id),
+    )
+    session.execute(
+        update(Appointment)
+        .where(Appointment.id == world.other_client.appointment_id)
+        .values(patient_id=world.own.patient_id),
+    )
+    session.commit()
+    client = client_of(world.client_user_id)
+
+    response = get_appointment(client, world.other_client.appointment_id)
+
+    assert response.status_code == 403
+    assert response.json() == NO_ACCESS
+    assert get_appointment(client, world.own.appointment_id).status_code == 200
+
+
+def test_a_changed_client_counts_from_the_next_request(
+    client_of: ClientOf,
+    session: Session,
+    world: World,
+) -> None:
+    client = client_of(world.client_user_id)
+    assert get_patient(client, world.own.patient_id).status_code == 200
+
+    session.execute(
+        update(User)
+        .where(User.id == world.client_user_id)
+        .values(client_id=world.other_client.client_id),
+    )
+    session.commit()
+
+    for records, expected in ((world.own, 403), (world.other_client, 200)):
+        assert get_patient(client, records.patient_id).status_code == expected
+        assert get_appointment(client, records.appointment_id).status_code == expected
+
+
 def test_a_csr_reads_every_client_of_the_company_but_no_other_company(
     client_of: ClientOf,
     world: World,
@@ -353,6 +409,31 @@ def test_every_patient_and_appointment_route_needs_an_identity(
         assert response.headers["cache-control"] == "no-store"
 
 
+@pytest.mark.parametrize(
+    "method",
+    ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE", "TRACE", "PROPFIND"],
+)
+def test_no_method_or_spelling_of_a_path_avoids_the_identity_check(
+    api: FastAPI,
+    world: World,
+    method: str,
+) -> None:
+    client = TestClient(api)
+    ids = {"patientId": world.own.patient_id, "appointmentId": world.own.appointment_id}
+
+    for path in (PATIENT, APPOINTMENT, RESTRICT):
+        for spelling in (
+            path,
+            f"{path}/",
+            f"/{path}",
+            path.replace("/api/", "/api//"),
+            path.upper(),
+        ):
+            # With the host, because a path that starts with two slashes would be read as a host.
+            response = client.request(method, f"http://testserver{spelling}", params=ids)
+            assert response.status_code == 401, spelling
+
+
 def test_every_route_needs_an_identity_unless_it_is_public(api: FastAPI) -> None:
     @api.get("/api/new")
     def new_route_without_any_check() -> str:
@@ -435,6 +516,29 @@ def test_an_invalid_restriction_is_refused_without_repeating_it(
     changes: dict[str, Any],
 ) -> None:
     response = restrict(client_of(world.manager_id), world, **changes)
+
+    assert response.status_code == 422
+    assert response.json() == INVALID
+    assert session.scalars(select(PatientRestrictedVendor)).all() == []
+
+
+def test_a_reason_with_half_a_character_is_refused(
+    client_of: ClientOf,
+    session: Session,
+    world: World,
+) -> None:
+    """JSON can hold one half of a surrogate pair, which no database can store."""
+    body = {
+        "patientId": world.own.patient_id,
+        "vendorId": world.vendor_id,
+        "reason": "\ud800",
+    }
+
+    response = client_of(world.manager_id).post(
+        RESTRICT,
+        content=json.dumps(body),
+        headers={"content-type": "application/json"},
+    )
 
     assert response.status_code == 422
     assert response.json() == INVALID
