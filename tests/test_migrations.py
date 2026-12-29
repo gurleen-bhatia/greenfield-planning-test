@@ -1,4 +1,3 @@
-import os
 from pathlib import Path
 
 from alembic import command
@@ -59,8 +58,9 @@ def test_a_generated_migration_runs_without_the_application(
     versions = tmp_path / "versions"
     versions.mkdir()
     config = alembic_config()
+    # Without this separator, Alembic would split a path that contains a space.
     config.set_main_option("version_path_separator", "os")
-    config.set_main_option("version_locations", f"{versions}{os.pathsep}")
+    config.set_main_option("version_locations", str(versions))
     engine = build_engine(settings)
 
     with engine.begin() as connection:
