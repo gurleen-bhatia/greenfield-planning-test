@@ -57,7 +57,9 @@ class AccessMiddleware:
         await self._app(scope, receive, send_uncached)
 
     async def _check(self, request: Request) -> None:
-        if request.url.path not in PUBLIC_PATHS:
+        # The path the router uses. request.url is made from the Host header, which the caller
+        # chooses, so its path can be another one.
+        if request.scope["path"] not in PUBLIC_PATHS:
             token = request.cookies.get(SESSION_COOKIE)
             user = await run_in_threadpool(self._authenticate, token) if token else None
             if user is None:

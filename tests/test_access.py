@@ -40,7 +40,7 @@ def get_appointment(client: TestClient, appointment_id: int) -> Response:
 
 
 def restrict(client: TestClient, world: World, **changes: Any) -> Response:
-    body = {
+    body: dict[str, Any] = {
         "patientId": world.own.patient_id,
         "vendorId": world.vendor_id,
         "reason": "Was late twice",
@@ -50,7 +50,7 @@ def restrict(client: TestClient, world: World, **changes: Any) -> Response:
 
 def routes_of(api: FastAPI) -> list[tuple[str, str]]:
     """The method and path of every route. A kind of route this does not know fails the test."""
-    found = []
+    found: list[tuple[str, str]] = []
     for route in api.routes:
         assert isinstance(route, Route), f"{route} is not covered by the access check"
         found += [(method, route.path) for method in sorted(route.methods or ())]
@@ -141,7 +141,7 @@ def test_a_manager_reaches_only_patients_and_vendors_of_the_company(
 
 
 def test_a_change_is_not_saved_without_its_audit_entry(
-    client_of: ClientOf,
+    api: FastAPI,
     session: Session,
     world: World,
     monkeypatch: pytest.MonkeyPatch,
@@ -151,9 +151,8 @@ def test_a_change_is_not_saved_without_its_audit_entry(
         record_audit(session, **{**values, "record_type": None})
 
     monkeypatch.setattr("app.patient_api.record_audit", record_unusable_entry)
-    cookies = client_of(world.manager_id)
-    client = TestClient(cookies.app, raise_server_exceptions=False)
-    client.cookies.set(SESSION_COOKIE, cookies.cookies[SESSION_COOKIE])
+    client = TestClient(api, raise_server_exceptions=False)
+    client.cookies.set(SESSION_COOKIE, open_session(session, world.manager_id))
 
     assert restrict(client, world).status_code == 500
 
@@ -229,9 +228,9 @@ def test_a_client_user_reads_the_records_of_their_client(
     assert appointment.status_code == 200
     assert appointment.headers["cache-control"] == "no-store"
     body = appointment.json()
-    assert datetime.fromisoformat(body.pop("scheduledAt")) == datetime(
-        2027, 1, 4, 14, 30, tzinfo=UTC
-    )
+    scheduled_at = datetime.fromisoformat(body.pop("scheduledAt"))
+    assert scheduled_at == datetime(2027, 1, 4, 14, 30, tzinfo=UTC)
+    assert scheduled_at.utcoffset() == timedelta(0)
     assert body == {
         "id": world.own.appointment_id,
         "fileNumber": "F-1",
@@ -371,14 +370,23 @@ def test_every_route_needs_an_identity_unless_it_is_public(api: FastAPI) -> None
 
 def test_the_public_paths_are_the_agreed_ones() -> None:
     """Written out here, so that making a route public takes a change of this test."""
-    assert {
+    agreed = {
         "/api/health",
         "/api/auth/sign-in",
         "/openapi.json",
         "/docs",
         "/docs/oauth2-redirect",
         "/redoc",
-    } == PUBLIC_PATHS
+    }
+
+    assert agreed == PUBLIC_PATHS
+
+
+def test_a_host_header_cannot_make_a_path_public(api: FastAPI) -> None:
+    response = TestClient(api).get(PATIENT, headers={"host": "testserver/api/health?"})
+
+    assert response.status_code == 401
+    assert response.json() == NOT_SIGNED_IN
 
 
 @pytest.mark.parametrize(
@@ -414,7 +422,7 @@ def test_without_identity_the_answer_is_401_whatever_the_body_is(
         {"reason": ""},
         {"reason": "   "},
         {"reason": "x" * 501},
-        {"reason": "submitted\x00"},
+        {"reason": "submitted\x00text"},
         {"patientId": 0},
         {"vendorId": 2**31},
         {"submitted": "submitted"},

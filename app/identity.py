@@ -80,7 +80,6 @@ def sign_in(session: Session, email: str, password: str) -> str | None:
         .execution_options(synchronize_session=False),
     )
     if admitted is None:
-        session.rollback()
         return None
 
     session.execute(
@@ -137,14 +136,12 @@ def authenticate(session: Session, token: str) -> CurrentUser | None:
         .returning(UserSession.user_id)
         .execution_options(synchronize_session=False),
     )
+    if user_id is None:
+        return None
     user = session.scalar(select(User).where(User.id == user_id, User.is_active.is_(True)))
-    current = None if user is None else _describe(user)
-    session.commit()
-    return current
-
-
-def _describe(user: User) -> CurrentUser:
-    return CurrentUser(
+    if user is None:
+        return None
+    current = CurrentUser(
         id=user.id,
         company_id=user.company_id,
         client_id=user.client_id,
@@ -155,6 +152,8 @@ def _describe(user: User) -> CurrentUser:
         has_billing_access=user.has_billing_access,
         has_vendor_relations_access=user.has_vendor_relations_access,
     )
+    session.commit()
+    return current
 
 
 def sign_out(session: Session, token: str) -> None:
