@@ -36,7 +36,10 @@ def create_user(
     access: Mapping[str, bool],
     password: str,
 ) -> int:
-    """Add a user and return their id. `access` holds columns of User, such as has_manager_access."""
+    """Add a user and return their id.
+
+    `access` maps columns of User, such as has_manager_access, to their values.
+    """
     email = normalise_email(email)
     if len(email) > MAX_EMAIL_LENGTH or not re.fullmatch(r"[^@\s]+@[^@\s]+", email):
         raise UserCommandError("the email is not valid")

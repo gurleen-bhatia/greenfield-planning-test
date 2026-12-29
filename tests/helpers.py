@@ -11,6 +11,7 @@ from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
 from app.models import Address, Claim, Client, Company, Patient, User
+from app.passwords import UNKNOWN_USER_HASH
 
 ROOT = Path(__file__).parent.parent
 
@@ -43,10 +44,10 @@ def add_company(session: Session, name: str = "Company") -> Company:
 
 
 def add_user(session: Session, company: Company, **values: Any) -> User:
-    """Add a CSR who has no usable password, with the given values."""
+    """Add a CSR whom no password lets in, with the given values."""
     required = {
         "email": f"{secrets.token_hex(8)}@example.com",
-        "password_hash": "not a hash",
+        "password_hash": UNKNOWN_USER_HASH,
         "role": "CSR",
     }
     user = User(company_id=company.id, **{**required, **values})
