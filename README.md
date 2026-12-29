@@ -1,7 +1,8 @@
 # AVO
 
 The foundation of AVO: a FastAPI service with a PostgreSQL 16 database, and a React web client.
-There are no patient, claim or appointment screens or APIs yet.
+Users can sign in through the API, which has the first patient and appointment routes. There are no
+screens for them yet.
 
 | Path | Content |
 |---|---|
@@ -9,7 +10,7 @@ There are no patient, claim or appointment screens or APIs yet.
 | `migrations/` | Alembic migrations |
 | `tests/` | API tests |
 | `frontend/` | The web client: one page that shows whether the system is up |
-| `docs/adr/` | Decisions: [technology stack](docs/adr/0001-technology-stack.md), [data model and encryption](docs/adr/0002-data-model-and-encryption.md) |
+| `docs/adr/` | Decisions: [technology stack](docs/adr/0001-technology-stack.md), [data model and encryption](docs/adr/0002-data-model-and-encryption.md), [access control and audit](docs/adr/0003-access-control.md) |
 
 ## Run it
 
@@ -31,6 +32,50 @@ only the dropdown values whose label or place in `app/seed_data/static_codes.csv
 
 The API refuses to start when `DATABASE_URL`, `FIELD_ENCRYPTION_KEY` or `FIELD_LOOKUP_KEY` is missing,
 and logs the name of each missing value.
+
+## Users
+
+There is no screen to manage users. Create the first one on the server, with the system running:
+
+```sh
+docker compose exec api python -m app create-user \
+  --company "AVO Test Company" --email you@example.com --role CSR --manager
+```
+
+The command asks for a password of 12 to 128 characters. When its input is not a terminal, it reads one line
+of it instead. A password is never an argument and is never logged.
+
+| Command | What it does |
+|---|---|
+| `create-user --company --email --role CSR` | Adds a CSR |
+| `create-user --company --email --role CLIENT --client` | Adds a user of a client |
+| `set-access --email` | Changes the access settings named, from the next request |
+| `set-password --email` | Replaces the password, ends a lock, and ends the user's sessions |
+| `disable-user --email` | Stops the user from signing in, and ends their sessions |
+
+The access settings are `--manager` (CSR only), `--scheduling`, `--billing` and `--vendor-relations`. Take one
+away with `--no-manager` and so on. Each command adds an audit entry.
+
+## API
+
+| Route | Who | What |
+|---|---|---|
+| `GET /api/health` | everyone | Whether the system is up |
+| `POST /api/auth/sign-in` | everyone | Takes `email` and `password`, and sets the session cookie |
+| `POST /api/auth/sign-out` | signed in | Ends the session |
+| `GET /api/auth/me` | signed in | The user and their access settings |
+| `GET /api/patient/getPatientDetailsByPatientId?patientId=` | signed in | A patient and their claims |
+| `POST /api/patient/restrictVendor` | managers | Takes `patientId`, `vendorId` and `reason` |
+| `GET /api/appointment/getAppointmentDetailsById?appointmentId=` | signed in | An appointment |
+
+A user reaches only records of their company, and a client user only those of their client. Every `POST` needs
+the content type `application/json`, also when it has no body. An error is
+`{"code": "...", "message": "..."}`: 401 without a signed-in user, and 403 for an action or record the user
+may not reach, or a record that does not exist.
+
+Every new route needs a signed-in user unless its path is added to `PUBLIC_PATHS` in `app/access.py`. Start its
+queries in `app/scoping.py`, ask `app/permissions.py` whether the user may act, and add an audit entry with
+`app/audit.py` before the commit.
 
 ## Check a change
 
@@ -83,3 +128,7 @@ data cannot be read without it. The test environment serves plain HTTP, so use n
 - The no-charge and rush variants of the cancellation reasons are not seeded, because the BRD does not
   name them.
 - Actions and images are pinned to version tags, not to digests.
+- `create-user` needs a company that exists. Outside production the seeds add `AVO Test Company`; for
+  production nothing adds a company yet.
+- The gaps in sign-in, such as no limit by IP address, are in
+  [ADR 0003](docs/adr/0003-access-control.md#known-gaps).
