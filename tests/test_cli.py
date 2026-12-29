@@ -18,13 +18,6 @@ from tests.helpers import ROOT
 
 
 @pytest.fixture
-def configured(environ: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    for name, value in environ.items():
-        monkeypatch.setenv(name, value)
-    return environ
-
-
-@pytest.fixture
 def served(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     """Records the calls that would start the web server."""
     calls: list[dict[str, Any]] = []
@@ -36,11 +29,13 @@ def served(monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
     return calls
 
 
+@pytest.mark.parametrize("arguments", [[], ["serve"]])
 def test_the_default_command_serves_the_api(
     configured: dict[str, str],
     served: list[dict[str, Any]],
+    arguments: list[str],
 ) -> None:
-    assert cli.main([]) == 0
+    assert cli.main(arguments) == 0
 
     assert len(served) == 1
     assert served[0]["port"] == 8000
@@ -51,6 +46,14 @@ def test_check_config_does_not_serve(
     served: list[dict[str, Any]],
 ) -> None:
     assert cli.main(["check-config"]) == 0
+    assert served == []
+
+
+def test_an_unknown_command_is_refused(served: list[dict[str, Any]]) -> None:
+    with pytest.raises(SystemExit) as raised:
+        cli.main(["unknown"])
+
+    assert raised.value.code == 2
     assert served == []
 
 
