@@ -3,12 +3,14 @@
 Columns that hold a dropdown value store the code of a tbl_static_code row. A column that holds a
 fixed status text is not a dropdown and has no such row: Patient.qa_status, which starts as
 "Not Done", and Claim.status, which is "Open" or "Close". The reasons for the shape of these tables
-are in docs/adr/0002-data-model-and-encryption.md.
+are in docs/adr/0002-data-model-and-encryption.md, and those for the users, their sessions and the
+audit entries in docs/adr/0003-access-control.md.
 """
 
 import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
@@ -16,11 +18,13 @@ from sqlalchemy import (
     CheckConstraint,
     Date,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Numeric,
     String,
     Text,
     UniqueConstraint,
+    event,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, validates
@@ -33,6 +37,11 @@ NO_CHOICE = "NO_CHOICE"
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+def normalise_email(email: str) -> str:
+    """The form in which the email of a user is stored and looked up."""
+    return email.strip().lower()
 
 
 class Timestamps:
@@ -63,7 +72,11 @@ class Company(Base):
 
 class Client(Base):
     __tablename__ = "tbl_client"
-    __table_args__ = (UniqueConstraint("company_id", "name", name="uq_tbl_client_company_name"),)
+    __table_args__ = (
+        UniqueConstraint("company_id", "name", name="uq_tbl_client_company_name"),
+        # Lets a user refer to a client and its company together.
+        Index("uq_tbl_client_id_company_id", "id", "company_id", unique=True),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     company_id: Mapped[int] = mapped_column(ForeignKey("tbl_company.id"))
@@ -319,3 +332,89 @@ class AppointmentTrip(Base):
     pickup_at: Mapped[datetime | None] = mapped_column(UtcDateTime)
     distance_miles: Mapped[Decimal | None] = mapped_column(Numeric(8, 2))
     travel_minutes: Mapped[int | None]
+
+
+class User(Timestamps, Base):
+    """A person who signs in: a CSR of the company, or a user of one of its clients."""
+
+    __tablename__ = "tbl_user"
+    __table_args__ = (
+        UniqueConstraint("email", name="uq_tbl_user_email"),
+        # Together with the company, so that the client is one of the same company.
+        ForeignKeyConstraint(
+            ["client_id", "company_id"],
+            ["tbl_client.id", "tbl_client.company_id"],
+        ),
+        CheckConstraint(
+            "(role = 'CSR' AND client_id IS NULL) OR (role = 'CLIENT' AND client_id IS NOT NULL)",
+            name="ck_tbl_user_role_client",
+        ),
+        CheckConstraint("role = 'CSR' OR NOT has_manager_access", name="ck_tbl_user_manager"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("tbl_company.id"))
+    client_id: Mapped[int | None]
+    email: Mapped[str] = mapped_column(String(255))
+    password_hash: Mapped[str] = mapped_column(String(255))
+    role: Mapped[str] = mapped_column(String(16))
+    has_manager_access: Mapped[bool] = mapped_column(default=False)
+    has_scheduling_access: Mapped[bool] = mapped_column(default=False)
+    has_billing_access: Mapped[bool] = mapped_column(default=False)
+    has_vendor_relations_access: Mapped[bool] = mapped_column(default=False)
+    is_active: Mapped[bool] = mapped_column(default=True)
+    # Wrong passwords since the last sign-in or lock.
+    failed_sign_ins: Mapped[int] = mapped_column(default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(UtcDateTime)
+
+    @validates("email")
+    def _normal_form(self, _key: str, value: str) -> str:
+        return normalise_email(value)
+
+
+class UserSession(Base):
+    """One sign-in of a user. It holds a hash of the token, never the token."""
+
+    __tablename__ = "tbl_user_session"
+    __table_args__ = (UniqueConstraint("token_hash", name="uq_tbl_user_session_token_hash"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("tbl_user.id"), index=True)
+    token_hash: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    last_seen_at: Mapped[datetime] = mapped_column(UtcDateTime)
+    expires_at: Mapped[datetime] = mapped_column(UtcDateTime)
+
+
+class AuditEntry(Base):
+    """Who did what to which record, and when. It holds no patient data."""
+
+    __tablename__ = "tbl_audit_entry"
+    __table_args__ = (
+        CheckConstraint(
+            "action IN ('create', 'change', 'cancel', 'approve')",
+            name="ck_tbl_audit_entry_action",
+        ),
+        CheckConstraint(
+            "(actor_user_id IS NOT NULL AND actor_text IS NULL)"
+            " OR (actor_user_id IS NULL AND actor_text IS NOT NULL)",
+            name="ck_tbl_audit_entry_actor",
+        ),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("tbl_company.id"))
+    actor_user_id: Mapped[int | None] = mapped_column(ForeignKey("tbl_user.id"))
+    # Says who acted when it was not a signed-in user.
+    actor_text: Mapped[str | None] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(16))
+    record_type: Mapped[str] = mapped_column(String(64))
+    # Text, because the key of some records has two parts.
+    record_id: Mapped[str] = mapped_column(String(64))
+    occurred_at: Mapped[datetime] = mapped_column(UtcDateTime, default=_now)
+
+
+@event.listens_for(AuditEntry, "before_update")
+@event.listens_for(AuditEntry, "before_delete")
+def _keep_audit_entry(_mapper: Any, _connection: Any, _entry: AuditEntry) -> None:
+    raise RuntimeError("an audit entry is never changed or deleted")

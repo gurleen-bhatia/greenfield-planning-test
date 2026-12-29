@@ -23,12 +23,13 @@ BRD_TABLES = {
     "tbl_static_code",
 }
 SUPPORTING_TABLES = {"tbl_company", "tbl_client", "tbl_contact", "tbl_vendor", "tbl_rate_sheet"}
+ACCESS_TABLES = {"tbl_user", "tbl_user_session", "tbl_audit_entry"}
 
 
 def test_a_new_database_gets_every_table(engine: Engine) -> None:
     tables = set(inspect(engine).get_table_names())
 
-    assert tables == BRD_TABLES | SUPPORTING_TABLES | {"alembic_version"}
+    assert tables == BRD_TABLES | SUPPORTING_TABLES | ACCESS_TABLES | {"alembic_version"}
 
 
 def test_the_migrations_match_the_models(engine: Engine) -> None:
@@ -48,6 +49,19 @@ def test_the_migrations_can_be_undone(engine: Engine) -> None:
     downgrade(engine)
 
     assert inspect(engine).get_table_names() == ["alembic_version"]
+
+
+def test_the_access_migration_can_be_undone_alone_and_run_again(engine: Engine) -> None:
+    downgrade(engine, "0001")
+
+    tables = set(inspect(engine).get_table_names())
+    assert tables == BRD_TABLES | SUPPORTING_TABLES | {"alembic_version"}
+    indexes = {index["name"] for index in inspect(engine).get_indexes("tbl_client")}
+    assert "uq_tbl_client_id_company_id" not in indexes
+
+    migrate(engine)
+
+    assert set(inspect(engine).get_table_names()) >= ACCESS_TABLES
 
 
 def test_a_generated_migration_runs_without_the_application(

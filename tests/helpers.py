@@ -1,5 +1,6 @@
 """Helpers shared by the tests."""
 
+import secrets
 from datetime import date
 from pathlib import Path
 from typing import Any
@@ -9,7 +10,7 @@ from alembic.config import Config
 from sqlalchemy import Engine
 from sqlalchemy.orm import Session
 
-from app.models import Address, Claim, Client, Company, Patient
+from app.models import Address, Claim, Client, Company, Patient, User
 
 ROOT = Path(__file__).parent.parent
 
@@ -39,6 +40,19 @@ def add_company(session: Session, name: str = "Company") -> Company:
     session.add(company)
     session.flush()
     return company
+
+
+def add_user(session: Session, company: Company, **values: Any) -> User:
+    """Add a CSR who has no usable password, with the given values."""
+    required = {
+        "email": f"{secrets.token_hex(8)}@example.com",
+        "password_hash": "not a hash",
+        "role": "CSR",
+    }
+    user = User(company_id=company.id, **{**required, **values})
+    session.add(user)
+    session.flush()
+    return user
 
 
 def add_patient(session: Session, company: Company, **values: Any) -> Patient:
