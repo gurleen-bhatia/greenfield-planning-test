@@ -50,7 +50,7 @@ The web client needs Node.js 22 (22.22.2 or later), 24 (24.15.0 or later), or 26
 
 ```sh
 cd frontend
-npm install
+npm ci
 npm run lint && npm run typecheck && npm run coverage && npm run build
 ```
 
@@ -82,6 +82,4 @@ data cannot be read without it. The test environment serves plain HTTP, so use n
   address types named in the BRD are seeded.
 - The no-charge and rush variants of the cancellation reasons are not seeded, because the BRD does not
   name them.
-- `frontend/` has no `package-lock.json` yet, so CI and the image build run `npm install`. Commit one and
-  change both to `npm ci`.
 - Actions and images are pinned to version tags, not to digests.

@@ -94,6 +94,18 @@ def test_the_web_client_has_the_same_coverage_gate() -> None:
     assert all(int(percent) >= 80 for percent in thresholds.values())
 
 
+def test_the_web_client_is_installed_from_its_lock_file() -> None:
+    web = workflow("ci.yml")["jobs"]["web"]
+    (setup,) = (s for s in web["steps"] if s.get("uses", "").startswith("actions/setup-node@"))
+    dockerfile = (ROOT / "frontend" / "Dockerfile").read_text(encoding="utf-8")
+
+    assert (ROOT / "frontend" / "package-lock.json").is_file()
+    assert "npm ci" in commands(web)
+    assert setup["with"]["cache-dependency-path"] == "frontend/package-lock.json"
+    assert "COPY package.json package-lock.json ./\nRUN npm ci " in dockerfile
+    assert "npm install" not in "\n".join([*commands(web), dockerfile])
+
+
 def test_no_check_may_fail_without_failing_the_pipeline() -> None:
     for job in workflow("ci.yml")["jobs"].values():
         assert "if" not in job
