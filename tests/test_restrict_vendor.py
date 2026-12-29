@@ -1,4 +1,4 @@
-"""What the database refuses when a vendor is restricted: a duplicate, or something else."""
+"""Restricting a vendor: what its audit entry leaves out, and what the database refuses."""
 
 from collections.abc import Callable, Iterator
 from concurrent.futures import ThreadPoolExecutor
@@ -32,6 +32,22 @@ def just_before_the_insert(act: Callable[[PatientRestrictedVendor], None]) -> It
         yield
     finally:
         event.remove(PatientRestrictedVendor, "before_insert", run)
+
+
+def test_the_audit_entry_holds_neither_the_reason_nor_the_name_of_the_patient(
+    client_of: Callable[[int], TestClient],
+    session: Session,
+    world: World,
+) -> None:
+    response = restrict(client_of(world.manager_id), world, reason="Private reason")
+    assert response.status_code == 201
+
+    # Every column, so that a new one is checked too.
+    stored = repr(tuple(session.execute(select(AuditEntry.__table__)).one()))
+
+    assert "patient_restricted_vendor" in stored
+    for private in ("Private reason", "First", "Last"):
+        assert private not in stored
 
 
 def test_a_duplicate_that_appears_after_the_checks_is_a_conflict(
