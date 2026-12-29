@@ -18,7 +18,7 @@ def add_client(session: Session, company: Company) -> Client:
 
 
 def new_entry(company: Company, **values: Any) -> AuditEntry:
-    usual = {
+    usual: dict[str, Any] = {
         "company_id": company.id,
         "actor_text": "command line",
         "action": "create",
@@ -41,10 +41,8 @@ def test_a_new_user_has_no_access_setting_and_is_active(session: Session) -> Non
 
 
 def test_an_email_is_stored_trimmed_and_in_lower_case_and_is_unique(session: Session) -> None:
-    company = add_company(session)
-    assert add_user(session, company, email=" Some.One@Example.com ").email == (
-        "some.one@example.com"
-    )
+    user = add_user(session, add_company(session), email=" Some.One@Example.com ")
+    assert user.email == "some.one@example.com"
 
     with pytest.raises(IntegrityError):
         add_user(session, add_company(session, "Other"), email="SOME.ONE@example.com")
@@ -96,8 +94,12 @@ def test_an_audit_entry_needs_a_known_action(session: Session) -> None:
 def test_an_audit_entry_has_a_user_or_another_actor(session: Session, has_both: bool) -> None:
     company = add_company(session)
     user = add_user(session, company)
-    actor = {"actor_user_id": user.id} if has_both else {"actor_text": None}
-    session.add(new_entry(company, **actor))
+    entry = new_entry(company)
+    if has_both:
+        entry.actor_user_id = user.id
+    else:
+        entry.actor_text = None
+    session.add(entry)
 
     with pytest.raises(IntegrityError):
         session.flush()
