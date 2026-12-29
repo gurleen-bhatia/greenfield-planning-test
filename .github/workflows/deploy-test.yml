@@ -1,0 +1,121 @@
+name: Deploy to test
+
+# Runs after CI has passed for a commit on main.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-test
+  cancel-in-progress: false
+
+env:
+  DEPLOY_SHA: ${{ github.event.workflow_run.head_sha }}
+
+jobs:
+  images:
+    name: Build and push images
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Build and push
+        env:
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          images="ghcr.io/${GITHUB_REPOSITORY,,}"
+          printf '%s' "$REGISTRY_TOKEN" |
+            docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker build --build-arg "BUILD_SHA=$DEPLOY_SHA" --tag "$images/api:$DEPLOY_SHA" .
+          docker build --tag "$images/web:$DEPLOY_SHA" frontend
+          docker push "$images/api:$DEPLOY_SHA"
+          docker push "$images/web:$DEPLOY_SHA"
+
+  deploy:
+    name: Deploy
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: test
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TEST_HOST: ${{ vars.TEST_HOST }}
+      TEST_USER: ${{ vars.TEST_USER }}
+    steps:
+      - name: Is there a test host?
+        id: host
+        run: |
+          if [ -n "$TEST_HOST" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          else
+            message="Not deployed: the variable TEST_HOST of the environment test is not set."
+            echo "::notice title=Deployment skipped::$message"
+            echo "$message" >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/checkout@v4.2.2
+        if: steps.host.outputs.configured == 'true'
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
+      - name: Deploy, migrate, seed and check the running version
+        if: steps.host.outputs.configured == 'true'
+        env:
+          TEST_SSH_KEY: ${{ secrets.TEST_SSH_KEY }}
+          TEST_SSH_KNOWN_HOSTS: ${{ secrets.TEST_SSH_KNOWN_HOSTS }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          FIELD_ENCRYPTION_KEY: ${{ secrets.FIELD_ENCRYPTION_KEY }}
+          FIELD_LOOKUP_KEY: ${{ secrets.FIELD_LOOKUP_KEY }}
+          APP_ENV: test
+          REGISTRY_TOKEN: ${{ github.token }}
+        run: |
+          missing=()
+          for name in TEST_USER TEST_SSH_KEY TEST_SSH_KNOWN_HOSTS POSTGRES_PASSWORD \
+            DATABASE_URL FIELD_ENCRYPTION_KEY FIELD_LOOKUP_KEY; do
+            [ -n "${!name}" ] || missing+=("$name")
+          done
+          if [ "${#missing[@]}" -gt 0 ]; then
+            echo "::error::Missing in the environment test: ${missing[*]}"
+            exit 1
+          fi
+
+          images="ghcr.io/${GITHUB_REPOSITORY,,}"
+          export API_IMAGE="$images/api:$DEPLOY_SHA"
+          export WEB_IMAGE="$images/web:$DEPLOY_SHA"
+          export REGISTRY_USER="$GITHUB_ACTOR"
+
+          umask 077
+          mkdir -p ~/.ssh
+          printf '%s\n' "$TEST_SSH_KEY" > ~/.ssh/deploy_key
+          printf '%s\n' "$TEST_SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          trap 'rm -f ~/.ssh/deploy_key' EXIT
+          options=(-i ~/.ssh/deploy_key -o BatchMode=yes -o StrictHostKeyChecking=yes)
+          target="$TEST_USER@$TEST_HOST"
+
+          ssh "${options[@]}" "$target" 'mkdir -p avo'
+          scp "${options[@]}" docker-compose.yml "$target:avo/docker-compose.yml"
+          # Sent through standard input: no secret is on a command line or in a file on the host.
+          {
+            for name in API_IMAGE WEB_IMAGE APP_ENV DEPLOY_SHA REGISTRY_USER REGISTRY_TOKEN \
+              POSTGRES_PASSWORD DATABASE_URL FIELD_ENCRYPTION_KEY FIELD_LOOKUP_KEY; do
+              printf 'export %s=%q\n' "$name" "${!name}"
+            done
+            cat scripts/deploy-remote.sh
+          } | ssh "${options[@]}" "$target" 'bash -s'
+          echo "Deployed $DEPLOY_SHA to the test environment." >> "$GITHUB_STEP_SUMMARY"
