@@ -16,6 +16,7 @@ from app.passwords import (
     MIN_PASSWORD_LENGTH,
     hash_password,
     is_acceptable_password,
+    is_unicode_text,
 )
 from app.permissions import Role
 
@@ -129,6 +130,8 @@ def _check_access(role: Role, access: Mapping[str, bool]) -> None:
 
 
 def _hash_acceptable(password: str) -> str:
+    if not is_unicode_text(password):
+        raise UserCommandError("the password is not valid text")
     if not is_acceptable_password(password):
         raise UserCommandError(
             f"a password has {MIN_PASSWORD_LENGTH} to {MAX_PASSWORD_LENGTH} characters",

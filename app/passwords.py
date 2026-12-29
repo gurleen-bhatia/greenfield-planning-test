@@ -17,6 +17,15 @@ _SALT_BYTES = 16
 _KEY_BYTES = 32
 
 
+def is_unicode_text(password: str) -> bool:
+    """Whether the password can be hashed. Half of a surrogate pair cannot be encoded."""
+    try:
+        password.encode()
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
 def is_acceptable_password(password: str) -> bool:
     return MIN_PASSWORD_LENGTH <= len(password) <= MAX_PASSWORD_LENGTH
 

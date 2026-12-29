@@ -4,21 +4,31 @@ from dataclasses import asdict
 from typing import Annotated
 
 from fastapi import FastAPI, Request, Response, status
-from pydantic import Field, SecretStr, StringConstraints
+from pydantic import AfterValidator, Field, SecretStr, StringConstraints
 
 from app.access import SESSION_COOKIE, DatabaseSession, SignedInUser
 from app.errors import ApiError, error_responses
 from app.identity import SESSION_LIFETIME, sign_in, sign_out
-from app.passwords import MAX_PASSWORD_LENGTH
+from app.passwords import MAX_PASSWORD_LENGTH, is_unicode_text
 from app.permissions import Role
 from app.schemas import NO_NUL, RequestBody, ResponseBody
 
 COOKIE_PATH = "/api"
 
 
+def _check_unicode_text(password: SecretStr) -> SecretStr:
+    if not is_unicode_text(password.get_secret_value()):
+        raise ValueError("the password is not valid text")
+    return password
+
+
 class SignInRequest(RequestBody):
     email: Annotated[str, StringConstraints(min_length=1, max_length=255, pattern=NO_NUL)]
-    password: Annotated[SecretStr, Field(min_length=1, max_length=MAX_PASSWORD_LENGTH)]
+    password: Annotated[
+        SecretStr,
+        Field(min_length=1, max_length=MAX_PASSWORD_LENGTH),
+        AfterValidator(_check_unicode_text),
+    ]
 
 
 class UserView(ResponseBody):
