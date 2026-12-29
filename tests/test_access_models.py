@@ -20,7 +20,7 @@ def add_client(session: Session, company: Company) -> Client:
 def new_entry(company: Company, **values: Any) -> AuditEntry:
     usual: dict[str, Any] = {
         "company_id": company.id,
-        "actor_text": "command line",
+        "actor_text": "command line: Test Operator",
         "action": "create",
         "record_type": "user",
         "record_id": "1",
@@ -102,19 +102,4 @@ def test_an_audit_entry_has_a_user_or_another_actor(session: Session, has_both: 
     session.add(entry)
 
     with pytest.raises(IntegrityError):
-        session.flush()
-
-
-@pytest.mark.parametrize("deletes", [True, False])
-def test_an_audit_entry_is_never_changed_or_deleted(session: Session, deletes: bool) -> None:
-    entry = new_entry(add_company(session))
-    session.add(entry)
-    session.commit()
-
-    if deletes:
-        session.delete(entry)
-    else:
-        entry.record_id = "2"
-
-    with pytest.raises(RuntimeError, match="never changed or deleted"):
         session.flush()

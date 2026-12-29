@@ -1,6 +1,7 @@
 """Creating and changing users for the server commands, which app/cli.py reads.
 
-Each function adds an audit entry whose actor is the command line. The caller commits.
+Each function adds an audit entry that says what changed. Its actor comes from command_line_actor.
+The caller commits.
 """
 
 import re
@@ -21,15 +22,32 @@ from app.passwords import (
 from app.permissions import Role
 
 MAX_EMAIL_LENGTH = 255
+COMMAND_LINE = "command line"
+# With the text before it, a name of this length just fits the actor of an audit entry.
+MAX_OPERATOR_LENGTH = 50
 
 
 class UserCommandError(Exception):
     """The command cannot be carried out. The message never holds a password or an email."""
 
 
+def command_line_actor(operator: str) -> str:
+    """The actor of an audit entry: the name typed by the person who runs the command.
+
+    Nothing proves the name, so the text says that it came from the command line.
+    """
+    name = operator.strip()
+    if not 1 <= len(name) <= MAX_OPERATOR_LENGTH or not name.isprintable():
+        raise UserCommandError(
+            f"the operator name must have 1 to {MAX_OPERATOR_LENGTH} printable characters",
+        )
+    return f"{COMMAND_LINE}: {name}"
+
+
 def create_user(
     session: Session,
     *,
+    actor: str,
     company_name: str,
     email: str,
     role: Role,
@@ -61,11 +79,13 @@ def create_user(
     )
     session.add(user)
     session.flush()
-    _audit(session, user, AuditAction.CREATE)
+    settings_on = {column: value for column, value in access.items() if value}
+    detail = ", ".join([f"role: {role.value}", *_describe_access(settings_on)])
+    _audit(session, user, AuditAction.CREATE, actor, detail)
     return user.id
 
 
-def set_access(session: Session, *, email: str, access: Mapping[str, bool]) -> int:
+def set_access(session: Session, *, actor: str, email: str, access: Mapping[str, bool]) -> int:
     """Change the given access settings. They count from the user's next request."""
     if not access:
         raise UserCommandError("name at least one access setting")
@@ -73,27 +93,36 @@ def set_access(session: Session, *, email: str, access: Mapping[str, bool]) -> i
     _check_access(Role(user.role), access)
     for name, value in access.items():
         setattr(user, name, value)
-    _audit(session, user, AuditAction.CHANGE)
+    _audit(session, user, AuditAction.CHANGE, actor, ", ".join(_describe_access(access)))
     return user.id
 
 
-def set_password(session: Session, *, email: str, password: str) -> int:
+def set_password(session: Session, *, actor: str, email: str, password: str) -> int:
     """Replace the password, end a lock, and end the sessions of the user."""
     user = _find_user(session, email)
     user.password_hash = _hash_acceptable(password)
-    user.failed_sign_ins = 0
-    user.locked_until = None
+    _end_lock(user)
     _end_sessions(session, user)
-    _audit(session, user, AuditAction.CHANGE)
+    _audit(session, user, AuditAction.CHANGE, actor, "password")
     return user.id
 
 
-def disable_user(session: Session, *, email: str) -> int:
+def disable_user(session: Session, *, actor: str, email: str) -> int:
     """Stop the user from signing in, and end their sessions."""
     user = _find_user(session, email)
     user.is_active = False
     _end_sessions(session, user)
-    _audit(session, user, AuditAction.CHANGE)
+    _audit(session, user, AuditAction.CHANGE, actor, "disabled")
+    return user.id
+
+
+def enable_user(session: Session, *, actor: str, email: str) -> int:
+    """Let the user sign in again, and end a lock. No earlier session is usable again."""
+    user = _find_user(session, email)
+    user.is_active = True
+    _end_lock(user)
+    _end_sessions(session, user)
+    _audit(session, user, AuditAction.CHANGE, actor, "enabled")
     return user.id
 
 
@@ -129,6 +158,14 @@ def _check_access(role: Role, access: Mapping[str, bool]) -> None:
         raise UserCommandError("only a CSR can have manager access")
 
 
+def _describe_access(access: Mapping[str, bool]) -> list[str]:
+    """Each setting in words, such as "manager access: on" for has_manager_access."""
+    return [
+        f"{column.removeprefix('has_').replace('_', ' ')}: {'on' if value else 'off'}"
+        for column, value in access.items()
+    ]
+
+
 def _hash_acceptable(password: str) -> str:
     if not is_unicode_text(password):
         raise UserCommandError("the password is not valid text")
@@ -139,6 +176,11 @@ def _hash_acceptable(password: str) -> str:
     return hash_password(password)
 
 
+def _end_lock(user: User) -> None:
+    user.failed_sign_ins = 0
+    user.locked_until = None
+
+
 def _end_sessions(session: Session, user: User) -> None:
     # The change of the user goes first: it waits for a sign-in that is under way, whose session
     # is then deleted too.
@@ -146,12 +188,13 @@ def _end_sessions(session: Session, user: User) -> None:
     session.execute(delete(UserSession).where(UserSession.user_id == user.id))
 
 
-def _audit(session: Session, user: User, action: AuditAction) -> None:
+def _audit(session: Session, user: User, action: AuditAction, actor: str, detail: str) -> None:
     record_audit(
         session,
         company_id=user.company_id,
-        actor_user_id=None,
+        actor_text=actor,
         action=action,
         record_type="user",
         record_id=str(user.id),
+        detail=detail,
     )

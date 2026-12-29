@@ -68,3 +68,17 @@ def add_error_handlers(app: FastAPI) -> None:
         response = ApiError(known, known.name.lower(), known.phrase).response()
         response.headers.update(error.headers or {})
         return response
+
+    @app.exception_handler(Exception)
+    async def unexpected_error(_request: Request, _error: Exception) -> JSONResponse:
+        """Answer a failure anywhere in the application. The server still logs the exception.
+
+        Starlette calls this outside AccessMiddleware, so the header is set here as well.
+        """
+        response = ApiError(
+            status.HTTP_500_INTERNAL_SERVER_ERROR,
+            "internal_error",
+            "Something went wrong. Try again later.",
+        ).response()
+        response.headers["Cache-Control"] = "no-store"
+        return response

@@ -38,7 +38,7 @@ and logs the name of each missing value.
 There is no screen to manage users. Create the first one on the server, with the system running:
 
 ```sh
-docker compose exec api python -m app create-user \
+docker compose exec api python -m app create-user --operator "Your Name" \
   --company "AVO Test Company" --email you@example.com --role CSR --manager
 ```
 
@@ -52,9 +52,13 @@ of it instead. A password is never an argument and is never logged.
 | `set-access --email` | Changes the access settings named, from the next request |
 | `set-password --email` | Replaces the password, ends a lock, and ends the user's sessions |
 | `disable-user --email` | Stops the user from signing in, and ends their sessions |
+| `enable-user --email` | Lets the user sign in again, and ends a lock. Earlier sessions stay ended |
 
 The access settings are `--manager` (CSR only), `--scheduling`, `--billing` and `--vendor-relations`. Take one
-away with `--no-manager` and so on. Each command adds an audit entry.
+away with `--no-manager` and so on.
+
+Each command also needs `--operator`, the name of the person who runs it: 1 to 50 printable characters. The
+command adds an audit entry with that name and with what changed, such as `manager access: on`.
 
 ## API
 
@@ -71,7 +75,8 @@ away with `--no-manager` and so on. Each command adds an audit entry.
 A user reaches only records of their company, and a client user only those of their client. Every `POST` needs
 the content type `application/json`, also when it has no body. An error is
 `{"code": "...", "message": "..."}`: 401 without a signed-in user, and 403 for an action or record the user
-may not reach, or a record that does not exist.
+may not reach, or a record that does not exist. An unexpected failure is a 500 with the code `internal_error`;
+its cause is only in the log of the server.
 
 Every new route needs a signed-in user unless its path is added to `PUBLIC_PATHS` in `app/access.py`. Start its
 queries in `app/scoping.py`, ask `app/permissions.py` whether the user may act, and add an audit entry with

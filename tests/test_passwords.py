@@ -107,7 +107,7 @@ def test_a_command_refuses_a_password_that_is_not_text(
     session.commit()
     monkeypatch.setattr("sys.stdin", io.StringIO("submitted-\udcff-password\n"))
 
-    assert cli.main(arguments) == 1
+    assert cli.main([*arguments, "--operator", "Test Operator"]) == 1
 
     assert "the password is not valid text" in caplog.text
     assert "submitted" not in caplog.text

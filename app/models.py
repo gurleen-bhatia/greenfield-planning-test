@@ -10,7 +10,6 @@ audit entries in docs/adr/0003-access-control.md.
 import re
 from datetime import UTC, date, datetime
 from decimal import Decimal
-from typing import Any
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import (
@@ -24,7 +23,6 @@ from sqlalchemy import (
     String,
     Text,
     UniqueConstraint,
-    event,
     text,
 )
 from sqlalchemy.orm import Mapped, mapped_column, validates
@@ -387,7 +385,10 @@ class UserSession(Base):
 
 
 class AuditEntry(Base):
-    """Who did what to which record, and when. It holds no patient data."""
+    """Who did what to which record, and when. It holds no patient data.
+
+    The database refuses to change or delete an entry: migration 0002 adds triggers for that.
+    """
 
     __tablename__ = "tbl_audit_entry"
     __table_args__ = (
@@ -411,10 +412,6 @@ class AuditEntry(Base):
     record_type: Mapped[str] = mapped_column(String(64))
     # Text, because the key of some records has two parts.
     record_id: Mapped[str] = mapped_column(String(64))
+    # What changed, as names and settings. Never a password, an email or patient data.
+    detail: Mapped[str | None] = mapped_column(String(255))
     occurred_at: Mapped[datetime] = mapped_column(UtcDateTime, default=_now)
-
-
-@event.listens_for(AuditEntry, "before_update")
-@event.listens_for(AuditEntry, "before_delete")
-def _keep_audit_entry(_mapper: Any, _connection: Any, _entry: AuditEntry) -> None:
-    raise RuntimeError("an audit entry is never changed or deleted")

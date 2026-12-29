@@ -24,7 +24,7 @@ decision. Email and password was chosen by the developer so that the work could 
   secure cookie would not be sent.
 - The database holds only the SHA-256 of the token.
 - A session ends after 30 minutes without a request, after 12 hours, at sign-out, and when the user gets a
-  new password or is disabled. Sign-in deletes the sessions that have ended.
+  new password, is disabled or is enabled again. Sign-in deletes the sessions that have ended.
 - A request that changes something must have the content type `application/json`. A form on another site
   cannot send that.
 
@@ -54,14 +54,22 @@ decision. Email and password was chosen by the developer so that the work could 
 - `tbl_audit_entry` holds the company, the user, the action (create, change, cancel or approve), the type and
   id of the record, and the time in UTC. It holds no patient data.
 - An entry is part of the transaction of its change: both are saved, or neither is.
-- For a server command there is no signed-in user, and the actor is `command line`.
-- The application refuses to change or delete an entry. The database does not: someone with write access to it
-  can.
+- For a server command there is no signed-in user. The actor is `command line: ` and the name given with
+  `--operator`, which every user command requires. **The name is what the operator typed, not proof of who they
+  are.** Who can run a command is decided by who can reach the server.
+- The entry of a user command says in `detail` what the command set: the role and the settings that are on for
+  a new user, each setting named by `set-access`, or `password`, `disabled` or `enabled`. It holds names and
+  settings only, never a password, an email or patient data.
+- Triggers in the database refuse to change or delete an entry, whether through the application or not, one at a
+  time or in bulk. On PostgreSQL they also refuse `TRUNCATE`. They are in migration 0002, because Alembic does
+  not generate or compare triggers.
+- The triggers do not stop the owner of the table or a database administrator, who can remove them. AVO uses one
+  database user for the migrations and the API, so that user is the owner.
 
 ## Known gaps
 
 - Sign-in has no limit by IP address. Someone can try one password for many users, keep a user locked, or use
   up memory: each attempt takes 32 MiB while it is hashed. Add a limit before AVO is open to the internet.
 - There is no password reset by email, no multi-factor sign-in and no single sign-on.
-- The audit does not say which field changed, and sign-ins are not audited.
+- Sign-ins are not audited.
 - The BRD gives no limit for the reason of a restriction. The API allows 500 characters.

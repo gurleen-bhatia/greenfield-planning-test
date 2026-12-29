@@ -109,6 +109,12 @@ def add_patient_routes(app: FastAPI) -> None:
         try:
             session.flush()
         except IntegrityError:
+            session.rollback()
+            # The databases name the broken rule in different ways, so look for the duplicate
+            # itself. A request that added it at the same moment has committed by now.
+            key = (restriction.patient_id, restriction.vendor_id)
+            if session.get(PatientRestrictedVendor, key) is None:
+                raise
             raise ApiError(
                 status.HTTP_409_CONFLICT,
                 "already_restricted",

@@ -16,7 +16,15 @@ from app.encryption import configure_encryption
 from app.main import create_app
 from app.permissions import Role
 from app.seed import seed
-from app.users import UserCommandError, create_user, disable_user, set_access, set_password
+from app.users import (
+    UserCommandError,
+    command_line_actor,
+    create_user,
+    disable_user,
+    enable_user,
+    set_access,
+    set_password,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,9 +72,16 @@ def _build_parser() -> argparse.ArgumentParser:
     access = commands.add_parser("set-access", help="give or take away access settings")
     password = commands.add_parser("set-password", help="replace a password; asks for the new one")
     disable = commands.add_parser("disable-user", help="stop a user from signing in")
+    enable = commands.add_parser("enable-user", help="let a disabled user sign in again")
 
-    for user_command in (create, access, password, disable):
+    for user_command in (create, access, password, disable, enable):
         user_command.add_argument("--email", required=True)
+        user_command.add_argument(
+            "--operator",
+            required=True,
+            metavar="NAME",
+            help="your name, for the audit entry",
+        )
     for user_command in (create, access):
         for option, column in ACCESS_OPTIONS.items():
             user_command.add_argument(option, dest=column, action=argparse.BooleanOptionalAction)
@@ -90,18 +105,22 @@ def _change_users(settings: Settings, arguments: argparse.Namespace) -> int:
 
 def _run_user_command(session: Session, arguments: argparse.Namespace) -> int:
     email: str = arguments.email
+    actor = command_line_actor(arguments.operator)
     if arguments.command == "disable-user":
-        return disable_user(session, email=email)
+        return disable_user(session, actor=actor, email=email)
+    if arguments.command == "enable-user":
+        return enable_user(session, actor=actor, email=email)
     if arguments.command == "set-password":
-        return set_password(session, email=email, password=_read_password())
+        return set_password(session, actor=actor, email=email, password=_read_password())
 
     # An option that is not given is None, and leaves its setting as it is.
     given = {column: getattr(arguments, column) for column in ACCESS_OPTIONS.values()}
     access = {column: value for column, value in given.items() if value is not None}
     if arguments.command == "set-access":
-        return set_access(session, email=email, access=access)
+        return set_access(session, actor=actor, email=email, access=access)
     return create_user(
         session,
+        actor=actor,
         company_name=arguments.company,
         email=email,
         role=Role(arguments.role),

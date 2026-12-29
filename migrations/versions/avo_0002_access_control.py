@@ -10,6 +10,33 @@ down_revision = "0001"
 branch_labels = None
 depends_on = None
 
+_POSTGRES_FUNCTION = """
+CREATE FUNCTION refuse_audit_entry_change() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'an audit entry is never changed or deleted';
+END
+$$
+"""
+# For each statement, because TRUNCATE has no trigger for each row.
+_POSTGRES_TRIGGER = """
+CREATE TRIGGER tr_tbl_audit_entry_keep
+BEFORE UPDATE OR DELETE OR TRUNCATE ON tbl_audit_entry
+FOR EACH STATEMENT EXECUTE FUNCTION refuse_audit_entry_change()
+"""
+# A trigger of SQLite is for one kind of statement.
+_SQLITE_UPDATE_TRIGGER = """
+CREATE TRIGGER tr_tbl_audit_entry_keep_update BEFORE UPDATE ON tbl_audit_entry
+BEGIN
+    SELECT RAISE(ABORT, 'an audit entry is never changed or deleted');
+END
+"""
+_SQLITE_DELETE_TRIGGER = """
+CREATE TRIGGER tr_tbl_audit_entry_keep_delete BEFORE DELETE ON tbl_audit_entry
+BEGIN
+    SELECT RAISE(ABORT, 'an audit entry is never changed or deleted');
+END
+"""
+
 
 def _id() -> sa.Column[int]:
     return sa.Column("id", sa.Integer(), primary_key=True)
@@ -25,6 +52,10 @@ def _moment(name: str, nullable: bool = False) -> sa.Column[datetime]:
 
 def _flag(name: str) -> sa.Column[bool]:
     return sa.Column(name, sa.Boolean(), nullable=False)
+
+
+def _is_postgres() -> bool:
+    return op.get_bind().dialect.name == "postgresql"
 
 
 def upgrade() -> None:
@@ -82,6 +113,7 @@ def upgrade() -> None:
         sa.Column("action", sa.String(16), nullable=False),
         sa.Column("record_type", sa.String(64), nullable=False),
         sa.Column("record_id", sa.String(64), nullable=False),
+        sa.Column("detail", sa.String(255), nullable=True),
         _moment("occurred_at"),
         sa.CheckConstraint(
             "action IN ('create', 'change', 'cancel', 'approve')",
@@ -93,9 +125,18 @@ def upgrade() -> None:
             name="ck_tbl_audit_entry_actor",
         ),
     )
+    if _is_postgres():
+        op.execute(_POSTGRES_FUNCTION)
+        op.execute(_POSTGRES_TRIGGER)
+    else:
+        op.execute(_SQLITE_UPDATE_TRIGGER)
+        op.execute(_SQLITE_DELETE_TRIGGER)
 
 
 def downgrade() -> None:
+    # A table takes its triggers with it, but not the function they call.
     for table in ("tbl_audit_entry", "tbl_user_session", "tbl_user"):
         op.drop_table(table)
+    if _is_postgres():
+        op.execute("DROP FUNCTION refuse_audit_entry_change()")
     op.drop_index("uq_tbl_client_id_company_id", table_name="tbl_client")

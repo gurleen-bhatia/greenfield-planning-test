@@ -4,6 +4,7 @@ import io
 import logging
 import secrets
 from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi import FastAPI
@@ -13,15 +14,27 @@ from sqlalchemy.orm import Session
 
 from app import cli
 from app.models import AuditEntry, Client, User, UserSession
-from app.passwords import UNKNOWN_USER_HASH
+from app.passwords import UNKNOWN_USER_HASH, hash_password
 from tests.helpers import add_company, add_user
 from tests.world import World
 
 pytestmark = pytest.mark.usefixtures("configured")
 
 EMAIL = "person@example.com"
-CREATE_CSR = ["create-user", "--company", "Company", "--email", EMAIL, "--role", "CSR"]
-CREATE_CLIENT_USER = ["create-user", "--company", "Company", "--email", EMAIL, "--role", "CLIENT"]
+BY = ["--operator", "Test Operator"]
+ACTOR = "command line: Test Operator"
+CREATE = ["create-user", "--company", "Company", "--email", EMAIL, *BY]
+CREATE_CSR = [*CREATE, "--role", "CSR"]
+CREATE_CLIENT_USER = [*CREATE, "--role", "CLIENT"]
+
+# Every user command, without the email and the operator, which they all need.
+COMMANDS = [
+    ["create-user", "--company", "Company", "--role", "CSR"],
+    ["set-access", "--billing"],
+    ["set-password"],
+    ["disable-user"],
+    ["enable-user"],
+]
 
 
 class Terminal(io.StringIO):
@@ -52,7 +65,9 @@ def read_user(session: Session) -> User:
     return session.scalars(select(User).where(User.email == EMAIL)).one()
 
 
-def audited(session: Session) -> list[tuple[int, int | None, str | None, str, str, str]]:
+def audited(
+    session: Session,
+) -> list[tuple[int, int | None, str | None, str, str, str, str | None]]:
     return [
         (
             entry.company_id,
@@ -61,6 +76,7 @@ def audited(session: Session) -> list[tuple[int, int | None, str | None, str, st
             entry.action,
             entry.record_type,
             entry.record_id,
+            entry.detail,
         )
         for entry in session.scalars(select(AuditEntry).order_by(AuditEntry.id))
     ]
@@ -82,8 +98,9 @@ def test_a_created_user_can_sign_in_and_the_password_is_not_shown(
     assert (user.company_id, user.client_id, user.role) == (company_id, None, "CSR")
     assert user.has_manager_access
     assert not user.has_scheduling_access
+    detail = "role: CSR, manager access: on"
     assert audited(session) == [
-        (company_id, None, "command line", "create", "user", str(user.id)),
+        (company_id, None, ACTOR, "create", "user", str(user.id), detail),
     ]
     output = capsys.readouterr()
     shown = caplog.text + output.out + output.err
@@ -109,6 +126,29 @@ def test_a_client_user_is_created_for_a_client_of_the_company(
     assert user.client_id == session.scalars(select(Client.id)).one()
     assert user.has_billing_access
     assert not user.has_manager_access
+
+
+@pytest.mark.parametrize(
+    ("arguments", "detail"),
+    [
+        (CREATE_CSR, "role: CSR"),
+        ([*CREATE_CSR, "--no-manager", "--scheduling"], "role: CSR, scheduling access: on"),
+        (
+            [*CREATE_CLIENT_USER, "--client", "Client", "--vendor-relations", "--billing"],
+            "role: CLIENT, billing access: on, vendor relations access: on",
+        ),
+    ],
+)
+def test_the_audit_entry_of_a_new_user_names_the_role_and_the_settings_that_are_on(
+    session: Session,
+    company_id: int,
+    password: str,
+    arguments: list[str],
+    detail: str,
+) -> None:
+    assert cli.main(arguments) == 0
+
+    assert session.scalars(select(AuditEntry)).one().detail == detail
 
 
 @pytest.mark.parametrize(
@@ -194,6 +234,57 @@ def test_the_password_cannot_be_an_argument(password: str) -> None:
     assert raised.value.code == 2
 
 
+@pytest.mark.parametrize("arguments", COMMANDS, ids=lambda arguments: arguments[0])
+def test_every_user_command_needs_an_operator(
+    capsys: pytest.CaptureFixture[str],
+    arguments: list[str],
+) -> None:
+    with pytest.raises(SystemExit) as raised:
+        cli.main([*arguments, "--email", EMAIL])
+
+    assert raised.value.code == 2
+    assert "the following arguments are required: --operator" in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    "operator",
+    ["", "   ", "x" * 51, "two\nlines", "\x1b[31mred", "half\udcff"],
+    ids=["empty", "blank", "too long", "two lines", "control character", "half a character"],
+)
+def test_an_unusable_operator_name_is_refused_by_every_command(
+    session: Session,
+    company_id: int,
+    password: str,
+    caplog: pytest.LogCaptureFixture,
+    operator: str,
+) -> None:
+    user = add_user(session, add_company(session, "Other"), email=EMAIL)
+    user_id = user.id
+    session.commit()
+
+    for arguments in COMMANDS:
+        caplog.clear()
+        assert cli.main([*arguments, "--email", EMAIL, "--operator", operator]) == 1
+        assert "the operator name must have 1 to 50 printable characters" in caplog.text
+
+    unchanged = read_user(session)
+    assert unchanged.id == user_id
+    assert unchanged.is_active
+    assert unchanged.password_hash == UNKNOWN_USER_HASH
+    assert not unchanged.has_billing_access
+    assert audited(session) == []
+
+
+def test_the_longest_operator_name_is_stored_trimmed(session: Session, company_id: int) -> None:
+    add_user(session, add_company(session, "Other"), email=EMAIL)
+    session.commit()
+    name = "\u00e9" * 50
+
+    assert cli.main(["disable-user", "--email", EMAIL, "--operator", f"  {name} "]) == 0
+
+    assert session.scalars(select(AuditEntry)).one().actor_text == f"command line: {name}"
+
+
 def test_set_access_changes_only_what_is_named_and_keeps_the_session(
     client_of: Callable[[int], TestClient],
     session: Session,
@@ -204,14 +295,15 @@ def test_set_access_changes_only_what_is_named_and_keeps_the_session(
     # Hold no transaction while the command writes.
     session.rollback()
 
-    assert cli.main(["set-access", "--email", email, "--no-manager", "--scheduling"]) == 0
+    assert cli.main(["set-access", "--email", email, "--no-manager", "--scheduling", *BY]) == 0
 
     me = client.get("/api/auth/me").json()
     assert me["hasManagerAccess"] is False
     assert me["hasSchedulingAccess"] is True
     assert me["hasBillingAccess"] is False
+    detail = "manager access: off, scheduling access: on"
     assert audited(session) == [
-        (world.company_id, None, "command line", "change", "user", str(world.manager_id)),
+        (world.company_id, None, ACTOR, "change", "user", str(world.manager_id), detail),
     ]
 
 
@@ -223,14 +315,14 @@ def test_set_access_refuses_manager_access_for_a_client_user(
     email = session.scalars(select(User.email).where(User.id == world.client_user_id)).one()
     session.rollback()
 
-    assert cli.main(["set-access", "--email", email, "--manager"]) == 1
+    assert cli.main(["set-access", "--email", email, "--manager", *BY]) == 1
 
     assert "only a CSR can have manager access" in caplog.text
     assert audited(session) == []
 
 
 def test_set_access_needs_a_setting(caplog: pytest.LogCaptureFixture, company_id: int) -> None:
-    assert cli.main(["set-access", "--email", EMAIL]) == 1
+    assert cli.main(["set-access", "--email", EMAIL, *BY]) == 1
 
     assert "name at least one access setting" in caplog.text
 
@@ -250,7 +342,7 @@ def test_a_new_password_or_disabling_ends_the_sessions_of_that_user_only(
     user.failed_sign_ins = 4
     session.commit()
 
-    assert cli.main([command, "--email", email]) == 0
+    assert cli.main([command, "--email", email, *BY]) == 0
 
     assert client.get("/api/auth/me").status_code == 401
     assert other.get("/api/auth/me").status_code == 200
@@ -259,18 +351,51 @@ def test_a_new_password_or_disabling_ends_the_sessions_of_that_user_only(
     changed = session.scalars(select(User).where(User.id == world.csr_id)).one()
     assert changed.is_active is (command == "set-password")
     assert changed.failed_sign_ins == (0 if command == "set-password" else 4)
+    detail = "password" if command == "set-password" else "disabled"
     assert audited(session) == [
-        (world.company_id, None, "command line", "change", "user", str(world.csr_id)),
+        (world.company_id, None, ACTOR, "change", "user", str(world.csr_id), detail),
     ]
     # Only set-password lets the user in again, with the new password.
     response = client.post("/api/auth/sign-in", json={"email": email, "password": password})
     assert response.status_code == (204 if command == "set-password" else 401)
 
 
-@pytest.mark.parametrize(
-    "arguments",
-    [["set-password"], ["disable-user"], ["set-access", "--billing"]],
-)
+def test_enable_user_lets_the_user_sign_in_again_but_restores_no_session(
+    client_of: Callable[[int], TestClient],
+    session: Session,
+    world: World,
+    password: str,
+) -> None:
+    user = session.scalars(select(User).where(User.id == world.csr_id)).one()
+    email = user.email
+    user.password_hash = hash_password(password)
+    user.failed_sign_ins = 4
+    user.locked_until = datetime.now(UTC) + timedelta(minutes=15)
+    session.commit()
+    ended = client_of(world.csr_id)
+    assert cli.main(["disable-user", "--email", email, *BY]) == 0
+    # A session that is there although the user is disabled.
+    left_over = client_of(world.csr_id)
+
+    assert cli.main(["enable-user", "--email", email, *BY]) == 0
+
+    for client in (ended, left_over):
+        assert client.get("/api/auth/me").status_code == 401
+    session.expire_all()
+    enabled = session.scalars(select(User).where(User.id == world.csr_id)).one()
+    assert enabled.is_active
+    assert enabled.failed_sign_ins == 0
+    assert enabled.locked_until is None
+    record_id = str(world.csr_id)
+    assert audited(session) == [
+        (world.company_id, None, ACTOR, "change", "user", record_id, "disabled"),
+        (world.company_id, None, ACTOR, "change", "user", record_id, "enabled"),
+    ]
+    response = ended.post("/api/auth/sign-in", json={"email": email, "password": password})
+    assert response.status_code == 204
+
+
+@pytest.mark.parametrize("arguments", COMMANDS[1:], ids=lambda arguments: arguments[0])
 def test_a_command_for_an_unknown_user_fails(
     session: Session,
     company_id: int,
@@ -281,7 +406,7 @@ def test_a_command_for_an_unknown_user_fails(
     add_user(session, add_company(session, "Other"), password_hash=UNKNOWN_USER_HASH)
     session.commit()
 
-    assert cli.main([*arguments, "--email", EMAIL]) == 1
+    assert cli.main([*arguments, "--email", EMAIL, *BY]) == 1
 
     assert "no user has this email" in caplog.text
     assert audited(session) == []
